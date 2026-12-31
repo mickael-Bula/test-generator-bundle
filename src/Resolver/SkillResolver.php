@@ -9,30 +9,48 @@ use Symfony\Component\Console\Command\Command;
 class SkillResolver
 {
     private string $nativeSkillsDir;
+    /** @var list<string> */
+    private array $disabledSkillFiles;
 
     public function __construct(
         private readonly ?string $customSkillsDir = null,
         ?string $nativeSkillsDir = null,
+        private readonly bool $disableNativeSkills = false,
+        ?string $disabledSkillFiles = null,
     ) {
         // Remonte de deux niveaux depuis le répertoire courant (src/Resolver) pour atteindre la racine du Bundle.
         $bundleDir = \dirname(__DIR__, 2);
 
         // Chemin relatif vers Resources/skills
         $this->nativeSkillsDir = $nativeSkillsDir ?? $bundleDir . DIRECTORY_SEPARATOR . 'Resources' . DIRECTORY_SEPARATOR . 'skills';
+
+        // Fichiers natifs à ignorer, séparés par des virgules (ex. « unit_test_safety.md »)
+        $this->disabledSkillFiles = array_values(array_filter(array_map('trim', explode(',', (string) $disabledSkillFiles))));
     }
 
     /**
-     * Résolution et concatènation des skills pertinents selon la classe à tester.
+     * Résolution et concaténation des skills pertinents selon la classe à tester.
      * La méthode s'appuie sur l'Autoloader de Composer, mais conserve une détection de secours sur le code source :
      * si la classe n'a pas encore été chargée par Composer,
      * on tente de lire les informations directement depuis le code source.
+     * Les skills natifs peuvent être coupés (MIKA_DISABLE_NATIVE_SKILLS) pour comparer avec et sans.
+     * Les skills personnalisés du projet hôte restent toujours chargés.
      */
     public function resolveForClass(string $fqcn, string $classCode): string
     {
-        // 1. Skill : PHPUnit 11 (Appliqué par défaut à tous les tests générés)
+        $nativeSkills = $this->disableNativeSkills ? [] : $this->loadNativeSkills($fqcn, $classCode);
+
+        return implode("\n\n", array_merge($nativeSkills, $this->loadCustomSkills()));
+    }
+
+    /**
+     * @return list<string>
+     */
+    private function loadNativeSkills(string $fqcn, string $classCode): array
+    {
+        // 1. Skills appliqués par défaut à tous les tests générés
         $skillsToLoad = [
             'phpunit11.md',
-            'unit_test_safety.md',
         ];
 
         // 2. Skill : Commandes Symfony
@@ -50,19 +68,18 @@ class SkillResolver
             $skillsToLoad[] = 'php-parser-v5.md';
         }
 
-        // Chargement du contenu (on s'assure de ne charger un skill qu'une seule fois).
         $loadedSkills = [];
         foreach (array_unique($skillsToLoad) as $skillFile) {
+            if (\in_array($skillFile, $this->disabledSkillFiles, true)) {
+                continue;
+            }
             $content = $this->loadSkill($skillFile);
             if (null !== $content) {
                 $loadedSkills[] = $content;
             }
         }
 
-        // 5. Ajout des skills personnalisés du projet
-        $customSkills = $this->loadCustomSkills();
-
-        return implode("\n\n", array_merge($loadedSkills, $customSkills));
+        return $loadedSkills;
     }
 
     private function isSymfonyCommand(string $fqcn, string $classCode): bool
