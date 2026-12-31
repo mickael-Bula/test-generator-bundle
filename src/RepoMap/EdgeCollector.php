@@ -9,9 +9,11 @@ use PhpParser\NodeVisitorAbstract;
 
 final class EdgeCollector extends NodeVisitorAbstract
 {
+    /** @var array<string, list<string>> classe => classes qu'elle cite */
     public array $edges = [];
     private ?string $cur = null;
     private string $nodes = '';
+    /** @var array<string, string> nom court (ou alias) => FQCN */
     private array $uses = [];
 
     public function enterNode(Node $node): null

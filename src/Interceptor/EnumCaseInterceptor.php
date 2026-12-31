@@ -136,6 +136,7 @@ final readonly class EnumCaseInterceptor implements ErrorInterceptorInterface
 
     /**
      * @param array{backing: ?string, cases: array<string, string|int|null>} $catalog
+     * @param \ReflectionClass<object>|null $sut
      */
     private function invalidValue(
         string $enum,

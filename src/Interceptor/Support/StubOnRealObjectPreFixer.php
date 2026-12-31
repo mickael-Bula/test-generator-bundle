@@ -34,16 +34,8 @@ final readonly class StubOnRealObjectPreFixer implements TestPreFixerInterface
                 $edits[$stub['new']->getStartFilePos()] = [$stub['new']->getEndFilePos(), $replacement];
             }
         }
-        if ([] === $edits) {
-            return null;
-        }
 
-        krsort($edits); // de la fin vers le début : les positions restent valides
-        foreach ($edits as $start => [$end, $replacement]) {
-            $testCode = substr_replace($testCode, $replacement, $start, $end - $start + 1);
-        }
-
-        return $testCode;
+        return SourceEdits::replace($testCode, $edits);
     }
 
     /**
@@ -73,6 +65,8 @@ final readonly class StubOnRealObjectPreFixer implements TestPreFixerInterface
 
     /**
      * `new X(a, b)` => `$this->getMockBuilder(\X::class)->onlyMethods([...])->setConstructorArgs([a, b])->getMock()`
+     *
+     * @param list<string> $methods
      */
     private function builder(Node\Expr\New_ $new, string $class, array $methods, string $code): ?string
     {

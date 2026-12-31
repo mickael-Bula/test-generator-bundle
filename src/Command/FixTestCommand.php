@@ -13,12 +13,12 @@ use Mika\TestGeneratorBundle\Resolver\ClassResolver;
 use Mika\TestGeneratorBundle\Resolver\CoveredClassReader;
 use Mika\TestGeneratorBundle\Resolver\TestPathResolver;
 use Mika\TestGeneratorBundle\Service\TestFinalizer;
-use Mika\TestGeneratorBundle\Service\TestGeneratorV2;
+use Mika\TestGeneratorBundle\Service\TestGenerator;
 use Mika\TestGeneratorBundle\Service\TestSnapshotStore;
+use Mika\TestGeneratorBundle\Util\FailedTestFiles;
 use Mika\TestGeneratorBundle\Util\TimeFormater;
+use Mika\TestGeneratorBundle\Util\UnifiedDiff;
 use Mika\TestGeneratorBundle\Validator\PhpSyntaxValidator;
-use SebastianBergmann\Diff\Differ;
-use SebastianBergmann\Diff\Output\UnifiedDiffOutputBuilder;
 use Symfony\Component\Console\Attribute\AsCommand;
 use Symfony\Component\Console\Command\Command;
 use Symfony\Component\Console\Formatter\OutputFormatter;
@@ -31,7 +31,7 @@ use Symfony\Component\DependencyInjection\Attribute\Autowire;
 
 #[AsCommand(
     name: 'llm:fix:test',
-    description: 'Rejoue ou corrige un test existant (ex : var/failed_tests) avec la boucle V2, sans repartir de la spec.',
+    description: 'Rejoue ou corrige un test existant (ex : var/failed_tests) avec la boucle de correction, sans repartir de la spec.',
 )]
 class FixTestCommand extends Command
 {
@@ -39,7 +39,7 @@ class FixTestCommand extends Command
     private string $normalizedProjectDir;
 
     public function __construct(
-        private readonly TestGeneratorV2 $testGenerator,
+        private readonly TestGenerator $testGenerator,
         private readonly TestFinalizer $finalizer,
         private readonly LlmClientFactory $llmFactory,
         #[Autowire('%kernel.project_dir%')] private readonly string $projectDir,
@@ -114,12 +114,12 @@ class FixTestCommand extends Command
         $startMicrotime = microtime(true);
 
         $this->io = new SymfonyStyle($input, $output);
-        $this->io->text(sprintf('Début d\'exécution (fix V2) : <info>%s</info>', $startTime->format('H:i:s')));
+        $this->io->text(sprintf('Début d\'exécution (fix) : <info>%s</info>', $startTime->format('H:i:s')));
 
         $reportOption = $input->getOption('report'); // false : absent ; null : sans valeur ; string : chemin
         $reportOnly = false !== $reportOption;
 
-        // 1. Mêmes prérequis que la génération V2, sauf en analyse pure (rien n'est exécuté)
+        // 1. Mêmes prérequis que la génération, sauf en analyse pure (rien n'est exécuté)
         $phpunitBinary = $this->projectDir . '/vendor/bin/phpunit';
         if (!$reportOnly && !file_exists($phpunitBinary) && !file_exists($phpunitBinary . '.bat')) {
             $this->io->error('PHPUnit n\'est pas installé sur le projet hôte.');
@@ -171,7 +171,7 @@ class FixTestCommand extends Command
         $fqcn = $resolved->className;
         $filePath = $resolved->filePath;
         $shortClassName = basename(str_replace('\\', '/', $fqcn));
-        $this->io->note(sprintf('Classe ciblée (V2) : %s (%s)', $fqcn, $filePath));
+        $this->io->note(sprintf('Classe ciblée : %s (%s)', $fqcn, $filePath));
 
         // 4. Le runner n'exécute que App\Tests\Dynamic\{Classe}DynamicTest
         [$code, $originalNamespace] = $this->toDynamic($original, $fqcn, $shortClassName);
@@ -208,8 +208,8 @@ class FixTestCommand extends Command
                 $exit = $result['green'] ? Command::SUCCESS : Command::FAILURE;
             } else {
                 $model = $input->getOption('model') ?? $this->llmFactory->getDefaultModel();
-                $this->io->title(sprintf('Correction V2 pour : %s', $shortClassName));
-                $this->io->comment(sprintf('Reprise du test fourni, correction via la boucle V2 (%s)...', $model));
+                $this->io->title(sprintf('Correction pour : %s', $shortClassName));
+                $this->io->comment(sprintf('Reprise du test fourni, correction via la boucle de correction (%s)...', $model));
 
                 $result = [
                     'code' => $this->testGenerator->generateForClass(
@@ -228,12 +228,12 @@ class FixTestCommand extends Command
         } catch (TestCorrectionException $e) {
             $this->io->error('Échec de la correction :');
             $this->io->writeln($e->getMessage());
-            $this->displayExecutionTime($startTime, $startMicrotime);
+            $this->timeFormater->writeTo($this->io, $startTime, $startMicrotime);
 
             return Command::FAILURE;
         } catch (\Throwable $e) {
-            $this->io->error('Erreur lors de la correction V2 : ' . $e->getMessage());
-            $this->displayExecutionTime($startTime, $startMicrotime);
+            $this->io->error('Erreur lors de la correction : ' . $e->getMessage());
+            $this->timeFormater->writeTo($this->io, $startTime, $startMicrotime);
 
             return Command::FAILURE;
         }
@@ -248,7 +248,7 @@ class FixTestCommand extends Command
         }
 
         $this->emit($input, $output, $testFile, $code, $result['code'], $originalNamespace, $shortClassName, $result['green']);
-        $this->displayExecutionTime($startTime, $startMicrotime);
+        $this->timeFormater->writeTo($this->io, $startTime, $startMicrotime);
 
         return $exit;
     }
@@ -277,9 +277,9 @@ class FixTestCommand extends Command
     {
         $run = $this->testGenerator->replay($code, $shortClassName);
 
-        $applied = array_map(static fn (string $f): string => basename(str_replace('\\', '/', $f)), $run['applied'] ?? []);
+        $applied = array_map(static fn (string $f): string => basename(str_replace('\\', '/', $f)), $run['applied']);
         $this->io->writeln('Corrections appliquées : ' . ([] === $applied ? 'aucune' : implode(', ', $applied)));
-        foreach ($run['rejected'] ?? [] as [$fixer, $reason, $delta]) {
+        foreach ($run['rejected'] as [$fixer, $reason, $delta]) {
             $this->io->writeln(sprintf(
                 '<comment>Correction rejetée : %s (%s)</comment>',
                 basename(str_replace('\\', '/', $fixer)), $reason
@@ -331,7 +331,7 @@ class FixTestCommand extends Command
         bool $green,
     ): void {
         $this->io->section('Diff (avant → après)');
-        $diff = $this->diff($before, $after);
+        $diff = UnifiedDiff::between($before, $after);
         $output->writeln('' !== $diff ? $diff : '(aucune modification)', OutputInterface::OUTPUT_RAW);
 
         if ($input->getOption('dry-run') || $after === $before) {
@@ -363,13 +363,12 @@ class FixTestCommand extends Command
             return [$argument, is_file($log) ? $log : null];
         }
 
-        // Nom de classe : dernier échec écrit par TestGeneratorV2::saveFailedTest()
+        // Nom de classe : dernier échec écrit par TestGenerator::saveFailedTest()
         $short = basename(str_replace('\\', '/', ltrim($argument, '\\')));
-        $matches = glob(rtrim($this->failedTestsDir, '/\\') . '/*_' . $short . '_FailedTestV2.php') ?: [];
+        $matches = FailedTestFiles::find($this->failedTestsDir, $short);
         if ([] === $matches) {
             return [null, null];
         }
-        sort($matches); // préfixe Y-m-d_H-i-s : l'ordre alphabétique est chronologique
         $file = (string) end($matches);
         $log = preg_replace('/\.php$/', '.log', $file);
 
@@ -390,27 +389,8 @@ class FixTestCommand extends Command
         return [$this->testGenerator->replaceDynamicHeadersInExistingTestCode($code, $namespace, $short), $namespace];
     }
 
-    private function diff(string $before, string $after): string
-    {
-        return (new Differ(new UnifiedDiffOutputBuilder("--- avant\n+++ après\n")))->diff($before, $after);
-    }
-
     private function relative(string $path): string
     {
         return str_replace($this->normalizedProjectDir . '/', '', str_replace('\\', '/', $path));
-    }
-
-    /**
-     * @throws \Exception
-     */
-    private function displayExecutionTime(\DateTimeImmutable $startTime, float $startMicrotime): void
-    {
-        [$formatedStartTime,, $formattedDuration] = $this->timeFormater->displayExecutionTime($startTime, $startMicrotime);
-
-        $this->io->newLine();
-        $this->io->definitionList(
-            $formatedStartTime,
-            $formattedDuration,
-        );
     }
 }

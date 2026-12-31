@@ -186,6 +186,7 @@ class DatabaseResolverCommand extends Command
             'warning' => $io->warning($message),
             'error' => $io->error($message),
             'success' => $io->success($message),
+            default => throw new \InvalidArgumentException(sprintf('Type de message inconnu : "%s" (attendu : warning, error ou success).', $type)),
         };
     }
 }

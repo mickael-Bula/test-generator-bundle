@@ -35,6 +35,8 @@ final class RepoMap
     }
 
     /**
+     * @param list<string> $seeds FQCN de départ
+     *
      * @return array<string,int> fqcn => profondeur
      */
     public function expand(array $seeds, int $depth): array

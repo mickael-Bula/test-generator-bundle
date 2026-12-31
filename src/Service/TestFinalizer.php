@@ -10,7 +10,7 @@ final readonly class TestFinalizer
 {
     public function __construct(
         private FqcnImportRefactorer $refactorer,
-        private TestGeneratorV2 $generator,
+        private TestGenerator $generator,
     ) {
     }
 

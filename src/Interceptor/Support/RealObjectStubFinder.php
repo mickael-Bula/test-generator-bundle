@@ -5,11 +5,9 @@ declare(strict_types=1);
 
 namespace Mika\TestGeneratorBundle\Interceptor\Support;
 
-use PhpParser\Error;
+use Mika\TestGeneratorBundle\Reflection\ResolvedAst;
 use PhpParser\Node;
 use PhpParser\NodeFinder;
-use PhpParser\NodeTraverser;
-use PhpParser\NodeVisitor\NameResolver;
 use PhpParser\Parser;
 
 /**
@@ -26,14 +24,10 @@ final readonly class RealObjectStubFinder
      */
     public function find(string $code): array
     {
-        try {
-            $stmts = $this->parser->parse($code) ?? [];
-        } catch (Error) {
+        $stmts = ResolvedAst::parse($this->parser, $code);
+        if (null === $stmts) {
             return [];
         }
-        $traverser = new NodeTraverser();
-        $traverser->addVisitor(new NameResolver());
-        $stmts = $traverser->traverse($stmts);
 
         $finder = new NodeFinder();
         $found = [];

@@ -9,6 +9,7 @@ use Mika\TestGeneratorBundle\Interceptor\Support\MockCountFinding;
 use Mika\TestGeneratorBundle\Interceptor\Support\SutPropertyFinder;
 use Mika\TestGeneratorBundle\Resolver\CoveredClassReader;
 use Mika\TestGeneratorBundle\Tests\Interceptor\Fixture\MockCountScenario;
+use PhpParser\Node\Stmt\Expression;
 use PhpParser\ParserFactory;
 use PHPUnit\Framework\Attributes\CoversClass;
 use PHPUnit\Framework\Attributes\DataProvider;
@@ -266,6 +267,39 @@ final class MockCountAnalyzerTest extends TestCase
     {
         yield 'return avant l\'appel' => ['guarded(3)', 'avant ou autour'];
         yield 'appel conditionnel' => ['conditional(3)', 'conditionnel'];
+    }
+
+    #[DataProvider('provideExpectationsToMove')]
+    #[Test]
+    public function testUneAttenteNEstDeplacableQueSiSesVariablesExistentDeja(string $expectation, bool $movable): void
+    {
+        // ÉTANT DONNÉ `$order` affectée avant le point d'insertion, puis l'attente à déplacer
+        $stmts = (new ParserFactory())->createForNewestSupportedVersion()->parse('<?php $order = new Order(); ' . $expectation) ?? [];
+        self::assertCount(2, $stmts);
+        self::assertInstanceOf(Expression::class, $stmts[1]);
+
+        // ALORS les paramètres et variables locales des closures ne comptent pas
+        self::assertSame($movable, $this->analyzer()->movable($stmts[1], [$stmts[0]]));
+    }
+
+    /**
+     * @return iterable<string, array{string, bool}>
+     */
+    public static function provideExpectationsToMove(): iterable
+    {
+        yield 'variable affectée avant' => ['$this->repo->method(\'find\')->willReturn($order);', true];
+        yield 'variable inconnue' => ['$this->repo->method(\'find\')->willReturn($result);', false];
+        yield 'variable dynamique' => ['$this->repo->method(\'find\')->willReturn($$name);', false];
+        yield 'paramètre de fonction fléchée' => ['$this->repo->method(\'find\')->willReturnCallback(fn ($id) => $id);', true];
+        yield 'paramètre et variable locale de closure' => [
+            '$this->repo->method(\'find\')->willReturnCallback(function ($id) { $copy = $id; return $copy; });',
+            true,
+        ];
+        yield 'variable inconnue lue dans une fonction fléchée' => ['$this->repo->method(\'find\')->willReturnCallback(fn ($id) => $result);', false];
+        yield 'variable inconnue capturée par une closure' => [
+            '$this->repo->method(\'find\')->willReturnCallback(function ($id) use ($result) { return $result; });',
+            false,
+        ];
     }
 
     private function analyzer(): MockCountAnalyzer

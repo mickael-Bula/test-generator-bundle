@@ -16,12 +16,13 @@ final class NullOriginResolver
      */
     public function resolve(Node\Expr $arg, array $neighborhood): array
     {
-        $getters = array_map(
-            fn(Node\Expr\MethodCall|Node\Expr\NullsafeMethodCall $n) => $n->name->toString(),
-            (new NodeFinder())->find($arg, fn(Node $n) =>
-                ($n instanceof Node\Expr\MethodCall || $n instanceof Node\Expr\NullsafeMethodCall)
-                && $n->name instanceof Node\Identifier),
-        );
+        $getters = [];
+        foreach ((new NodeFinder())->findInstanceOf($arg, Node\Expr\CallLike::class) as $call) {
+            if (($call instanceof Node\Expr\MethodCall || $call instanceof Node\Expr\NullsafeMethodCall)
+                && $call->name instanceof Node\Identifier) {
+                $getters[] = $call->name->toString();
+            }
+        }
 
         $found = [];
         foreach ($getters as $getter) {

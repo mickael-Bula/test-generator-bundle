@@ -7,7 +7,7 @@ Tous les prompts implémentent une même interface, ce qui permet leur appel à 
 Une fois le prompt récupéré, il vient initialiser, compléter ou remplacer en partie le prompt soumis au LLM.
 
 Chaque prompt peut être enrichi par des skills, activés à partir de recherches textuelles dans les sorties du LLM.
-Il existe des skills pour PHPUnit, pour PHPStan, pour le parser, pour la syntaxe PHP ou encore pour le fixer.
+Il existe des skills pour PHPUnit, pour les commandes Symfony, pour le système de fichiers et pour le parser.
 
 Certains skills (ex : `unit_test_safety.md`) sont systématiquement ajoutés au prompt principal. Ils visent à fixer des règles générales.
 
@@ -18,33 +18,22 @@ ont pour but de corriger la génération du LLM en fournissant des indices ou de
 
 ## Repo-Map
 
-Elle est ajoutée dans le prompt depuis `PhpUnitFixerPromptBuilder` avec `use RepoMapSystemMessageTrait;`.
-
-TODO : Voir s'il est utile de la fournir, le LLM semblant ne pas s'en servir. 
-Dans ce cas, elle serait utilisée pour retrouver les signatures et les fournir en cas d'erreur rencontrée 
-(ex : `extractConstructorTypeErrorHint`).
-
-On pourrait même n'utiliser que la reflection PHP pour fournir les méthodes et classes nécessaires plutôt que tout le projet.
-On fournirait ainsi la classe à tester (SUT) et les signatures des dépendances de la classe testée (avec les DocBlocks) et rien d'autre.
+`RepoMapProvider` construit à la demande le graphe des classes de `src/` et le met en cache.
+Les intercepteurs s'en servent pour retrouver les classes proches d'une erreur. Elle n'est pas envoyée au LLM :
+`UnitTestPromptBuilder` lui fournit le code de la classe testée et les signatures de ses dépendances (`TargetedContextExtractor`).
 
 ## Les Skills personnalisés
 
 Il faut ajouter la possibilité de déterminer un chemin pour ajouter des Skills personnalisés
 Ce chemin sera à injecter dans la classe des skills customs.
 
-## Chargements des Skills et des Détecteurs
+## Chargement des Skills et des intercepteurs
 
-Les Skills se trouvent dans le dossier `Resources/skills` et `Resources/skills/fixer`.
-Ils sont appelés dans `TestGenerator::resolveForClass`.
-Appelés également depuis la construction du prompt PHPUnit : `PhpUnitFixerPromptBuilder::buildPrompt`.
+Les Skills se trouvent dans le dossier `Resources/skills`. `SkillResolver::resolveForClass` choisit ceux qui concernent
+la classe testée ; ils sont ajoutés au prompt par `UnitTestPromptBuilder::buildPrompt`.
 
-Les détecteurs sont déclarés dans et appelés depuis `FixerSkillResolver::resolveFromErrorOutput`.
-Appelés depuis `PhpUnitFixerPromptBuilder::buildSystemMessage`.
-
-## Améliorations possibles
-
-L'appel des détecteurs se fait lors de la construction du prompt : pour PHPUnit, dans PhpUnitFixerPromptBuilder
-Est-il nécessaire de transmettre la Repo-Map dans ce prompt, sachant que l'on précise le type d'erreur et sa solution ?
+Les erreurs de PHPUnit et de PHPStan sont traitées par les intercepteurs (`src/Interceptor`), interrogés par
+`ErrorInterceptorRegistry::resolveFromErrorOutput` depuis `PhpUnitFixerPromptBuilder` et `PhpUnitMethodFixerPromptBuilder`.
 
 ## TODO
 
@@ -55,18 +44,9 @@ Est-il nécessaire de transmettre la Repo-Map dans ce prompt, sachant que l'on p
   - les interceptors sont des correcteurs déterministes 
 - Voir de quelle manière agréger les tests de méthodes réussis pour une même classe : comment les réunir dans une seule classe avec un même constructeur ?
 
-Si la V2 réussi à générer des tests sans erreurs, il faudra supprimer : 
-- la commande GenerateTestCommand.php, mais en veillant à récupérer le setup de la BDD pour les tests fonctionnels
-- PhpUnitFixerPromptBuilder.php
-- PhpUnitFixerPromptBuilder.php
-- UnitTestPromptBuilder.php
-- TestGenerator.php
-- les fixer Skills ?
-- FixerSkillResolver.php ?
-
 ## Prompt vs Skills ?
 
-Des directives ont été ajoutées au fil de l'eau dans UnitTestPromptBuilderV2 (et autres) : déplacer dans des skills conditionnels pour alléger ?
+Des directives ont été ajoutées au fil de l'eau dans UnitTestPromptBuilder (et autres) : déplacer dans des skills conditionnels pour alléger ?
 
 ## Commande FixTestCommand
 
@@ -83,7 +63,7 @@ php bin/console llm:fix:test PositionManager --no-llm
 php bin/console llm:fix:test PositionManager --report
 
 # Test explicite et rapport explicite
-php bin/console llm:fix:test var/failed_tests/2026-10-17_10-03-22_PositionManager_FailedTestV2.php --report=cas/rapport.log
+php bin/console llm:fix:test var/failed_tests/2026-10-17_10-03-22_PositionManager_FailedTest.php --report=cas/rapport.log
 
 # Correction complète par le LLM, sans écrire de fichier
 php bin/console llm:fix:test PositionManager --model=qwen3.5 --dry-run
@@ -137,12 +117,12 @@ php bin/console llm:fix:test maClasse --no-llm # Pour exécuter la boucle compl�
 Pour obtenir un enregistrement de chaque passe dans son propre fichier (crée un dossier par étape (01, 02, …) :
 
 ```bash
-php bin/console llm:fixture:capture ma-classe--run-1 var/failed_tests/01_test_FailedTestV2.php --no-llm --chain 
+php bin/console llm:fixture:capture ma-classe--run-1 var/failed_tests/01_test_FailedTest.php --no-llm --chain 
 ```
 
 ```bash
-php bin/console llm:fixture:capture ma-classe--run-1 var/failed_tests/01_test_FailedTestV2.php
-php bin/console llm:fixture:capture ma-classe--run-1 var/failed_tests/01_test_FailedTestV2.php --report='tests/Fixtures/FailedTests/ma-classe--run-1-methods/report.log' # substitue ce fichier au .log appairé
+php bin/console llm:fixture:capture ma-classe--run-1 var/failed_tests/01_test_FailedTest.php
+php bin/console llm:fixture:capture ma-classe--run-1 var/failed_tests/01_test_FailedTest.php --report='tests/Fixtures/FailedTests/ma-classe--run-1-methods/report.log' # substitue ce fichier au .log appairé
 ```
 
 Le diff est affiché à la capture. 
@@ -165,7 +145,7 @@ php bin/console llm:fix:test <test.php> --report=<log> --dry-run # affiche le di
 ### Boucler jusqu'à la résolution complète
 
 ```bash
-php bin/console llm:fixture:capture ma-classe--run-1 var/failed_tests/<test>_FailedTestV2.php --chain
+php bin/console llm:fixture:capture ma-classe--run-1 var/failed_tests/<test>_FailedTest.php --chain
 ```
 
 La boucle s’arrête dans l’un de ces trois états :
@@ -189,7 +169,7 @@ vendor/bin/phpunit tests/TestGenerator/FailedTestFixturesTest.php # Joue les tes
 La commande `llm:fix:test` permet de capturer les échecs du LLM afin d'alimenter les fixtures :
 
 ```bash
-XDEBUG_MODE=off php bin/console llm:fixture:capture position-manager--run-1 var/failed_tests/2026-10-16_22-50-42_MaClasse_FailedTestV2.php --chain --force --max-steps=8 -v
+XDEBUG_MODE=off php bin/console llm:fixture:capture position-manager--run-1 var/failed_tests/2026-10-16_22-50-42_MaClasse_FailedTest.php --chain --force --max-steps=8 -v
 ```
 
 Pour rejouer les tests d'`attempts`, il faut utiliser l'option `--dry-run` de la commande pour éviter que le benchmark ne le sélectionne indûment :
@@ -380,7 +360,7 @@ Pour augmenter les cas de test et obtenir des erreurs différentes,
 voici une commande qui boucle sur les classes du dossier `src\Service` et qui génère des cas.
 
 ```bash
-for c in src/Service/*.php; do MIKA_TEST_TRACE=1 XDEBUG_MODE=off php bin/console llm:generate:test:v2 "$c"; done
+for c in src/Service/*.php; do MIKA_TEST_TRACE=1 XDEBUG_MODE=off php bin/console llm:generate:test "$c"; done
 ```
 
 ### Varier les modèles
@@ -388,7 +368,7 @@ for c in src/Service/*.php; do MIKA_TEST_TRACE=1 XDEBUG_MODE=off php bin/console
 La même commande avec l'option `--model` permet de générer des cas de test avec un LLM différents, susceptible de rencontrer d'autres erreurs :
 
 ```bash
-for c in src/Service/*.php; do MIKA_TEST_TRACE=1 XDEBUG_MODE=off php bin/console llm:generate:test:v2 "$c" --model="mistral"; done
+for c in src/Service/*.php; do MIKA_TEST_TRACE=1 XDEBUG_MODE=off php bin/console llm:generate:test "$c" --model="mistral"; done
 ```
 
 ### Commande classant les problèmes

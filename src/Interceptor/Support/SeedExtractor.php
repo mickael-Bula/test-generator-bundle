@@ -12,6 +12,8 @@ final readonly class SeedExtractor
     public function __construct(private RepoMapProvider $maps, private string $rootNamespace = 'App\\') {}
 
     /**
+     * @return list<string> FQCN cités par le rapport, la trace ou les imports du test
+     *
      * @throws InvalidArgumentException
      */
     public function extract(string $phpunitOutput, ?string $testFile = null, ?string $sut = null): array

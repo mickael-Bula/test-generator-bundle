@@ -4,12 +4,10 @@ declare(strict_types=1);
 
 namespace Mika\TestGeneratorBundle\Interceptor\Support;
 
+use Mika\TestGeneratorBundle\Reflection\ResolvedAst;
 use Mika\TestGeneratorBundle\Resolver\CoveredClassReader;
-use PhpParser\Error;
 use PhpParser\Node;
 use PhpParser\NodeFinder;
-use PhpParser\NodeTraverser;
-use PhpParser\NodeVisitor\NameResolver;
 use PhpParser\Parser;
 
 /**
@@ -45,59 +43,24 @@ final readonly class LateExpectationNormalizer
         if (null === $sutClass) {
             return null;
         }
-        try {
-            $stmts = $this->parser->parse($testCode) ?? [];
-        } catch (Error) {
+        $stmts = ResolvedAst::parse($this->parser, $testCode);
+        if (null === $stmts) {
             return null;
         }
-        $traverser = new NodeTraverser();
-        $traverser->addVisitor(new NameResolver());
-        $stmts = $traverser->traverse($stmts);
 
         $sutClass = ltrim($sutClass, '\\');
         $property = $this->sutProperty->find($stmts, $sutClass);
-        $eol = str_contains($testCode, "\r\n") ? "\r\n" : "\n";
 
-        $edits = []; // [position, longueur, texte]
-        $inserts = [];
+        $moves = [];
         foreach ((new NodeFinder())->findInstanceOf($stmts, Node\Stmt\ClassMethod::class) as $method) {
             $name = $method->name->toString();
             if (!str_starts_with($name, 'test') || \in_array($name, $skip, true)) {
                 continue;
             }
-            foreach ($this->lateExpectations($method, $sutClass, $property) as [$expectation, $anchor]) {
-                $start = $expectation->getStartFilePos();
-                $end = $expectation->getEndFilePos();
-
-                $position = $anchor->getStartFilePos();
-                foreach ($anchor->getComments() as $comment) {
-                    $position = min($position, $comment->getStartFilePos());
-                }
-                $newline = strrpos(substr($testCode, 0, $position), "\n");
-                $lineStart = false === $newline ? 0 : $newline + 1;
-                $indent = substr($testCode, $lineStart, $position - $lineStart);
-                if ('' !== trim($indent)) {
-                    continue; // du code précède l'ancre sur sa ligne : on ne touche pas
-                }
-
-                $inserts[$lineStart] = ($inserts[$lineStart] ?? '').$indent.substr($testCode, $start, $end - $start + 1).$eol.$eol;
-                [$from, $length] = SourceSpan::lines($testCode, $start, $end);
-                $edits[] = [$from, $length, ''];
-            }
-        }
-        if ([] === $edits) {
-            return null;
-        }
-        foreach ($inserts as $position => $text) {
-            $edits[] = [$position, 0, $text];
+            $moves = [...$moves, ...$this->lateExpectations($method, $sutClass, $property)];
         }
 
-        usort($edits, static fn (array $a, array $b): int => $b[0] <=> $a[0]); // de la fin vers le début
-        foreach ($edits as [$position, $length, $text]) {
-            $testCode = substr_replace($testCode, $text, $position, $length);
-        }
-
-        return $testCode;
+        return ExpectationMover::move($testCode, $moves);
     }
 
     /**
@@ -108,25 +71,14 @@ final readonly class LateExpectationNormalizer
         $finder = new NodeFinder();
         $body = array_values($method->stmts ?? []);
 
-        $sutVars = [];
-        foreach ($finder->findInstanceOf($body, Node\Expr\Assign::class) as $assign) {
-            if ($assign->var instanceof Node\Expr\Variable && \is_string($assign->var->name)
-                && $assign->expr instanceof Node\Expr\New_ && $assign->expr->class instanceof Node\Name
-                && $assign->expr->class->toString() === $sutClass) {
-                $sutVars[$assign->var->name] = true;
-            }
-        }
-        $isSut = static fn (Node\Expr $r): bool => ($r instanceof Node\Expr\PropertyFetch && null !== $property
-                && $r->var instanceof Node\Expr\Variable && 'this' === $r->var->name
-                && $r->name instanceof Node\Identifier && $r->name->toString() === $property)
-            || ($r instanceof Node\Expr\Variable && \is_string($r->name) && isset($sutVars[$r->name]));
+        $sut = SutReceiver::in($body, $sutClass, $property);
 
         // Instructions de premier niveau qui appellent le SUT (ou une invocation par réflexion)
         $actions = [];
         foreach ($body as $i => $statement) {
             foreach ($finder->findInstanceOf($statement, Node\Expr\MethodCall::class) as $call) {
                 $name = $call->name instanceof Node\Identifier ? strtolower($call->name->toString()) : '';
-                if ($isSut($call->var) || \in_array($name, ['invoke', 'invokeargs'], true)) {
+                if ($sut->is($call->var) || \in_array($name, ['invoke', 'invokeargs'], true)) {
                     $actions[] = $i;
                     break;
                 }
@@ -151,7 +103,7 @@ final readonly class LateExpectationNormalizer
 
         $late = [];
         foreach ($body as $i => $statement) {
-            if ($i <= $last || !$statement instanceof Node\Stmt\Expression || !$this->isMockExpectation($statement->expr, $isSut)) {
+            if ($i <= $last || !$statement instanceof Node\Stmt\Expression || !$this->isMockExpectation($statement->expr, $sut)) {
                 continue;
             }
             $stubbed = $this->stubbedMethod($statement->expr);
@@ -170,7 +122,7 @@ final readonly class LateExpectationNormalizer
     /**
      * Chaîne `racine->expects(M)->…` dont la racine est un mock (propriété ou variable), jamais le SUT.
      */
-    private function isMockExpectation(Node\Expr $expr, \Closure $isSut): bool
+    private function isMockExpectation(Node\Expr $expr, SutReceiver $sut): bool
     {
         $found = false;
         $n = $expr;
@@ -180,7 +132,7 @@ final readonly class LateExpectationNormalizer
             }
         }
 
-        return $found && !$isSut($n)
+        return $found && !$sut->is($n)
             && (($n instanceof Node\Expr\PropertyFetch) || ($n instanceof Node\Expr\Variable && 'this' !== $n->name));
     }
 

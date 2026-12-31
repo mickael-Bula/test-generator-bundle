@@ -13,31 +13,17 @@ final readonly class SutCallGraph
 {
     public function __construct(private Parser $parser) {}
 
-    /** @return list<string> méthodes publiques dont l'exécution atteint $target, directement ou par des méthodes non publiques */
+    /**
+     * @param \ReflectionClass<object> $sut
+     *
+     * @return list<string> méthodes publiques dont l'exécution atteint $target, directement ou par des méthodes non publiques
+     */
     public function publicCallersOf(\ReflectionClass $sut, string $target): array
     {
-        $file = $sut->getFileName();
-        if (false === $file) {
-            return [];
-        }
-        try {
-            $stmts = $this->parser->parse((string) file_get_contents($file)) ?? [];
-        } catch (Error) {
-            return [];
-        }
-
-        $finder = new NodeFinder();
-        $calls = []; // méthode => méthodes de $this qu'elle appelle
-        foreach ($finder->findInstanceOf($stmts, Node\Stmt\ClassMethod::class) as $method) {
-            $calls[$method->name->toString()] = array_values(array_unique(array_map(
-                static fn (Node\Expr\MethodCall $c): string => $c->name->toString(),
-                $finder->find($method->stmts ?? [], static fn (Node $n): bool => $n instanceof Node\Expr\MethodCall
-                    && $n->var instanceof Node\Expr\Variable && 'this' === $n->var->name
-                    && $n->name instanceof Node\Identifier),
-            )));
-        }
+        $calls = $this->internalCalls($sut);
 
         $reaches = static function (string $from) use ($calls, $sut, $target): bool {
+            /** @var array<string, true> $seen */
             $seen = [];
             $stack = [$from];
             while ([] !== $stack) {
@@ -63,5 +49,37 @@ final readonly class SutCallGraph
         }
 
         return $callers;
+    }
+
+    /**
+     * @param \ReflectionClass<object> $class
+     *
+     * @return array<string, list<string>> méthode => méthodes de $this qu'elle appelle directement
+     */
+    public function internalCalls(\ReflectionClass $class): array
+    {
+        $file = $class->getFileName();
+        if (false === $file) {
+            return [];
+        }
+        try {
+            $stmts = $this->parser->parse((string) file_get_contents($file)) ?? [];
+        } catch (Error) {
+            return [];
+        }
+
+        $finder = new NodeFinder();
+        $calls = [];
+        foreach ($finder->findInstanceOf($stmts, Node\Stmt\ClassMethod::class) as $method) {
+            $callees = [];
+            foreach ($finder->findInstanceOf($method->stmts ?? [], Node\Expr\MethodCall::class) as $call) {
+                if ($call->var instanceof Node\Expr\Variable && 'this' === $call->var->name && $call->name instanceof Node\Identifier) {
+                    $callees[] = $call->name->toString();
+                }
+            }
+            $calls[$method->name->toString()] = array_values(array_unique($callees));
+        }
+
+        return $calls;
     }
 }

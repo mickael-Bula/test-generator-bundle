@@ -8,7 +8,8 @@ use Mika\TestGeneratorBundle\Interceptor\Support\ProblemSignatures;
 use Mika\TestGeneratorBundle\Interceptor\Support\ReportBlocks;
 use Mika\TestGeneratorBundle\Registry\ErrorInterceptorRegistry;
 use Mika\TestGeneratorBundle\Resolver\CoveredClassReader;
-use Mika\TestGeneratorBundle\Service\TestGeneratorV2;
+use Mika\TestGeneratorBundle\Service\TestGenerator;
+use Mika\TestGeneratorBundle\Util\FailedTestFiles;
 use Mika\TestGeneratorBundle\Service\TestSnapshotStore;
 use Symfony\Component\Console\Attribute\AsCommand;
 use Symfony\Component\Console\Command\Command;
@@ -27,7 +28,7 @@ final class FixtureBenchmarkCommand extends Command
 {
     public function __construct(
         #[Autowire('%kernel.project_dir%/var/failed_tests')] private readonly string $failedDir,
-        private readonly TestGeneratorV2 $generator,
+        private readonly TestGenerator $generator,
         private readonly CoveredClassReader $coveredClass,
         private readonly ErrorInterceptorRegistry $interceptors,
         private readonly TestSnapshotStore $snapshots,
@@ -56,7 +57,7 @@ final class FixtureBenchmarkCommand extends Command
     {
         $io = new SymfonyStyle($input, $output);
 
-        $files = array_merge(glob($this->failedDir . '/*_FailedTestV2.php') ?: [], glob($this->failedDir . '/attempts/*.php') ?: []);
+        $files = array_merge(FailedTestFiles::find($this->failedDir), glob($this->failedDir . '/attempts/*.php') ?: []);
         $files = array_values(array_filter($files, static fn (string $f): bool => !str_ends_with($f, '.fixed.php')));
 
         if (null !== $since = $input->getOption('since')) {
@@ -78,12 +79,12 @@ final class FixtureBenchmarkCommand extends Command
             }
 
             $result = $this->generator->replay($code, basename(str_replace('\\', '/', $sut)));
-            $applied = \count($result['applied'] ?? []);
+            $applied = \count($result['applied']);
             $verdict = $result['valid'] ? (0 === $applied ? 'déjà vert' : 'résolu sans LLM') : 'non résolu';
             ++$counts[$verdict];
-            $rows[] = [basename($file), $verdict, $result['phase'] ?? '-', $applied, \count($result['rejected'] ?? [])];
+            $rows[] = [basename($file), $verdict, $result['phase'], $applied, \count($result['rejected'])];
 
-            foreach ($result['rejected'] ?? [] as [$fixer, $reason, $delta]) {
+            foreach ($result['rejected'] as [$fixer, $reason, $delta]) {
                 $io->writeln(sprintf(
                     '<comment>%s : %s rejeté (%s ; signatures avant %d, après %d, disparues %d)</comment>',
                     basename($file),

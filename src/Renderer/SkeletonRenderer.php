@@ -54,6 +54,9 @@ final class SkeletonRenderer
             : '';
     }
 
+    /**
+     * @param \ReflectionClass<object> $rc
+     */
     private function header(\ReflectionClass $rc): string
     {
         $kind = $rc->isInterface() ? 'interface' : ($rc->isTrait() ? 'trait' : ($rc->isEnum() ? 'enum' : 'class'));

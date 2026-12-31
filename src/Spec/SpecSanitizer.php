@@ -6,9 +6,7 @@ namespace Mika\TestGeneratorBundle\Spec;
 
 use Mika\TestGeneratorBundle\Reflection\EntityApi;
 use Mika\TestGeneratorBundle\Reflection\EnumCases;
-use PhpParser\Error;
-use PhpParser\Node;
-use PhpParser\NodeFinder;
+use Mika\TestGeneratorBundle\Reflection\SutCallGraph;
 use PhpParser\Parser;
 use Psr\Log\LoggerInterface;
 use Symfony\Component\DependencyInjection\Attribute\Autowire;
@@ -87,6 +85,9 @@ final readonly class SpecSanitizer
         return implode('', $kept);
     }
 
+    /**
+     * @param \ReflectionClass<object> $rc
+     */
     private function coverageNote(\ReflectionClass $rc): string
     {
         $lines = [];
@@ -109,32 +110,13 @@ final readonly class SpecSanitizer
     }
 
     /**
+     * @param \ReflectionClass<object> $rc
+     *
      * @return array<string, list<string>> méthode publique => méthodes non publiques qu'elle exerce, directement ou non
      */
     private function indirectCoverage(\ReflectionClass $rc): array
     {
-        $file = $rc->getFileName();
-        if (false === $file) {
-            return [];
-        }
-
-        try {
-            $stmts = $this->parser->parse((string) file_get_contents($file)) ?? [];
-        } catch (Error) {
-            return [];
-        }
-
-        $finder = new NodeFinder();
-        $calls = []; // méthode => méthodes de $this qu'elle appelle
-        foreach ($finder->findInstanceOf($stmts, Node\Stmt\ClassMethod::class) as $method) {
-            $calls[$method->name->toString()] = array_values(array_unique(array_map(
-                static fn (Node\Expr\MethodCall $c): string => $c->name->toString(),
-                $finder->find($method->stmts ?? [], static fn (Node $n): bool => $n instanceof Node\Expr\MethodCall
-                    && $n->var instanceof Node\Expr\Variable
-                    && 'this' === $n->var->name
-                    && $n->name instanceof Node\Identifier),
-            )));
-        }
+        $calls = (new SutCallGraph($this->parser))->internalCalls($rc);
 
         $coverage = [];
         foreach ($rc->getMethods(\ReflectionMethod::IS_PUBLIC) as $public) {

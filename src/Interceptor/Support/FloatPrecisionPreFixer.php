@@ -47,23 +47,33 @@ final readonly class FloatPrecisionPreFixer implements TestPreFixerInterface
 
         $isFloatLiteral = static fn (Node $v): bool => $v instanceof Node\Scalar\Float_
             || ($v instanceof Node\Expr\UnaryMinus && $v->expr instanceof Node\Scalar\Float_);
-        $isAssertion = static fn (Node $n): bool => ($n instanceof Node\Expr\StaticCall || $n instanceof Node\Expr\MethodCall)
-            && $n->name instanceof Node\Identifier
-            && \in_array($n->name->toString(), ['assertSame', 'assertEquals'], true)
-            && \count($n->args) >= 2
-            && $n->args[0] instanceof Node\Arg && !$n->args[0]->unpack
-            && $n->args[1] instanceof Node\Arg && !$n->args[1]->unpack;
 
         $finder = new NodeFinder();
         $edits = []; // position de début => [longueur, texte]
         foreach ($targets as [$test, $line, $wholeTest]) {
             $method = $finder->findFirst($stmts, static fn (Node $n): bool => $n instanceof Node\Stmt\ClassMethod && $n->name->toString() === $test);
-            $calls = $finder->find($method?->stmts ?? [], static fn (Node $n): bool => $isAssertion($n)
-                && ($wholeTest ? $isFloatLiteral($n->args[0]->value) : ($n->getStartLine() <= $line && $line <= $n->getEndLine())));
+            if (!$method instanceof Node\Stmt\ClassMethod) {
+                continue;
+            }
 
-            foreach ($calls as $call) {
-                $edits[$call->name->getStartFilePos()] = [$call->name->getEndFilePos() - $call->name->getStartFilePos() + 1, 'assertEqualsWithDelta'];
-                $edits[$call->args[1]->getEndFilePos() + 1] = [0, ', 0.000001']; // le message éventuel devient le 4e argument
+            foreach ($finder->findInstanceOf($method->stmts ?? [], Node\Expr\CallLike::class) as $call) {
+                if (!$call instanceof Node\Expr\StaticCall && !$call instanceof Node\Expr\MethodCall) {
+                    continue;
+                }
+                $name = $call->name;
+                $expected = $call->args[0] ?? null;
+                $actual = $call->args[1] ?? null;
+                if (!$name instanceof Node\Identifier || !\in_array($name->toString(), ['assertSame', 'assertEquals'], true)
+                    || !$expected instanceof Node\Arg || $expected->unpack
+                    || !$actual instanceof Node\Arg || $actual->unpack) {
+                    continue;
+                }
+                if (!($wholeTest ? $isFloatLiteral($expected->value) : ($call->getStartLine() <= $line && $line <= $call->getEndLine()))) {
+                    continue;
+                }
+
+                $edits[$name->getStartFilePos()] = [$name->getEndFilePos() - $name->getStartFilePos() + 1, 'assertEqualsWithDelta'];
+                $edits[$actual->getEndFilePos() + 1] = [0, ', 0.000001']; // le message éventuel devient le 4e argument
             }
         }
         if ([] === $edits) {

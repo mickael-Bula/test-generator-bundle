@@ -139,7 +139,6 @@ final class FunctionalTestRenderer
                 StepAction::Select => sprintf('$this->selectValue(%s, %s);', $locator, $this->quote((string) $resolved->optionValue)),
                 StepAction::Check => sprintf('$this->setChecked(%s, true);', $locator),
                 StepAction::Uncheck => sprintf('$this->setChecked(%s, false);', $locator),
-                StepAction::Visit => throw new \LogicException('Navigation déjà traitée.'),
             };
 
             if (null !== $resolved->opensContainer) {
@@ -193,7 +192,7 @@ final class FunctionalTestRenderer
 
                 case ExpectationType::PanelOpen:
                 case ExpectationType::PanelClosed:
-                    $selector = $probe->expectationFor($expectation->index)?->panelSelector
+                    $selector = $probe->expectationFor($expectation->index)->panelSelector
                         ?? throw new \LogicException(sprintf('L\'attente %d vise un panneau que la sonde n\'a pas résolu.', $expectation->index));
                     $panel = $this->container($selector, $containers, $lines);
 

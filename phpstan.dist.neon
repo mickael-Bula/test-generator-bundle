@@ -3,3 +3,10 @@ parameters:
     paths:
         - config/
         - src/
+    ignoreErrors:
+        # Traits utilisés uniquement par les tests générés dans le projet hôte
+        -
+            identifier: trait.unused
+            paths:
+                - src/Functional/Support/FunctionalTestHelpersTrait.php
+                - src/Functional/Support/ScenarioProbeTrait.php

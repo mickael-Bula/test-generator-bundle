@@ -59,6 +59,8 @@ final class DocTypeResolver
 
     /**
      * Un nom court se résout par les `use` de la classe, sinon dans son namespace ; `\Foo` reste tel quel.
+     *
+     * @param \ReflectionClass<object> $declaring
      */
     public function qualify(string $docType, \ReflectionClass $declaring): string
     {
@@ -73,6 +75,8 @@ final class DocTypeResolver
     }
 
     /**
+     * @param \ReflectionClass<object> $class
+     *
      * @return array<string, string> nom court (ou alias) => FQCN, `use A\{B, C}` groupés compris
      */
     private function usesOf(\ReflectionClass $class): array

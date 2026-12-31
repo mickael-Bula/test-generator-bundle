@@ -208,20 +208,6 @@ final readonly class MethodPatcher
 
     private function isTest(Node\Stmt\ClassMethod $method): bool
     {
-        if (!$method->isPublic() || $method->isStatic()) {
-            return false;
-        }
-        if (str_starts_with(strtolower($method->name->toString()), 'test')) {
-            return true;
-        }
-        foreach ($method->attrGroups as $group) {
-            foreach ($group->attrs as $attr) {
-                if (1 === preg_match('/(?:^|\\\\)Test$/', $attr->name->toString())) {
-                    return true;
-                }
-            }
-        }
-
-        return false;
+        return $method->isPublic() && !$method->isStatic() && TestMethodMark::isOn($method);
     }
 }

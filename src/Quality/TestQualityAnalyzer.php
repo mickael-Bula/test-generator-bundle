@@ -4,12 +4,11 @@ declare(strict_types=1);
 
 namespace Mika\TestGeneratorBundle\Quality;
 
+use Mika\TestGeneratorBundle\Reflection\ResolvedAst;
 use Mika\TestGeneratorBundle\Resolver\CoveredClassReader;
 use PhpParser\Error;
 use PhpParser\Node;
 use PhpParser\NodeFinder;
-use PhpParser\NodeTraverser;
-use PhpParser\NodeVisitor\NameResolver;
 use PhpParser\Parser;
 
 final readonly class TestQualityAnalyzer
@@ -23,14 +22,10 @@ final readonly class TestQualityAnalyzer
 
     public function analyze(string $code, ?string $baseline = null): QualityAnalysis
     {
-        try {
-            $stmts = $this->parser->parse($code) ?? [];
-        } catch (Error) {
+        $stmts = ResolvedAst::parse($this->parser, $code);
+        if (null === $stmts) {
             return new QualityAnalysis([], 0);
         }
-        $traverser = new NodeTraverser();
-        $traverser->addVisitor(new NameResolver());
-        $stmts = $traverser->traverse($stmts);
 
         $class = (new NodeFinder())->findFirstInstanceOf($stmts, Node\Stmt\Class_::class);
         if (!$class instanceof Node\Stmt\Class_ || null === $class->namespacedName) {
@@ -105,24 +100,12 @@ final readonly class TestQualityAnalyzer
 
     private function isTest(Node\Stmt\ClassMethod $method): bool
     {
-        if (!$method->isPublic() || $method->isStatic()) {
-            return false;
-        }
-        if (str_starts_with(strtolower($method->name->toString()), 'test')) {
-            return true;
-        }
-        foreach ($method->attrGroups as $group) {
-            foreach ($group->attrs as $attr) {
-                if ('PHPUnit\Framework\Attributes\Test' === $attr->name->toString()) {
-                    return true;
-                }
-            }
-        }
-
-        return false;
+        return $method->isPublic() && !$method->isStatic() && TestMethodMark::isOn($method);
     }
 
     /**
+     * @param \ReflectionClass<object> $sut
+     *
      * @return list<string> méthodes non publiques du SUT atteintes par Reflection
      */
     private function nonPublicReflections(Node\Stmt\ClassMethod $test, \ReflectionClass $sut): array
@@ -262,7 +245,7 @@ final readonly class TestQualityAnalyzer
             $e instanceof Node\Scalar\Int_, $e instanceof Node\Scalar\Float_, $e instanceof Node\Scalar\String_, $e instanceof Node\Expr\ConstFetch => true,
             $e instanceof Node\Expr\UnaryMinus => $this->isConstant($e->expr),
             $e instanceof Node\Expr\ClassConstFetch => $e->name instanceof Node\Identifier && 'class' === $e->name->toString(),
-            $e instanceof Node\Expr\Array_ => [] === array_filter($e->items, fn ($i): bool => null === $i || !$this->isConstant($i->value)),
+            $e instanceof Node\Expr\Array_ => [] === array_filter($e->items, fn (Node\ArrayItem $i): bool => !$this->isConstant($i->value)),
             default => false,
         };
     }

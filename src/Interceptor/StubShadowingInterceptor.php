@@ -41,10 +41,10 @@ final readonly class StubShadowingInterceptor implements ErrorInterceptorInterfa
      */
     public static function render(array $entries): string
     {
-        $texts = static fn (string $kind): array => array_values(array_column(
+        $texts = static fn (string $kind): array => array_column(
             array_filter($entries, static fn (array $e): bool => $kind === $e['kind']),
             'text',
-        ));
+        );
         $setUp = $texts('setup');
         $duplicates = $texts('duplicate');
 
@@ -80,8 +80,7 @@ final readonly class StubShadowingInterceptor implements ErrorInterceptorInterfa
             if (!$this->is($call, 'method')) {
                 continue;
             }
-            /** @var Node\Expr\ $call */
-            $target = $this->is($call->var, 'expects') ? $call->var->var : $call->var;
+            $target = $call->var instanceof Node\Expr\MethodCall && $this->is($call->var, 'expects') ? $call->var->var : $call->var;
             $arg = $call->args[0]->value ?? null;
 
             if ($target instanceof Node\Expr\PropertyFetch && $target->name instanceof Node\Identifier && $arg instanceof Node\Scalar\String_) {

@@ -7,8 +7,6 @@ namespace Mika\TestGeneratorBundle\Reflection;
 use PhpParser\Error;
 use PhpParser\Node;
 use PhpParser\NodeFinder;
-use PhpParser\NodeTraverser;
-use PhpParser\NodeVisitor\NameResolver;
 use PhpParser\Parser;
 
 /**
@@ -22,6 +20,8 @@ final readonly class ThrownMessages
 
     /**
      * Classes d'exceptions créées dans le SUT, avec ou sans message (`new XException()` compris).
+     *
+     * @param \ReflectionClass<object> $sut
      *
      * @return list<string>
      */
@@ -38,6 +38,8 @@ final readonly class ThrownMessages
     /**
      * Messages des exceptions créées dans les méthodes du SUT (`new XException(<message>)`) : littéral, `sprintf`,
      * concaténation ou chaîne interpolée. Les parties dynamiques deviennent `.*?` dans l'expression régulière.
+     *
+     * @param \ReflectionClass<object> $sut
      *
      * @return list<array{class: string, method: string, line: int, display: string, regex: string, stable: string}>
      */
@@ -56,21 +58,21 @@ final readonly class ThrownMessages
         return $sites;
     }
 
-    /** @return list<array{0: string, 1: Node\Expr\New_}> [nom de la méthode, `new XException(...)`] */
+    /**
+     * @param \ReflectionClass<object> $sut
+     *
+     * @return list<array{0: string, 1: Node\Expr\New_}> [nom de la méthode, `new XException(...)`]
+     */
     private function creations(\ReflectionClass $sut): array
     {
         $file = $sut->getFileName();
         if (false === $file) {
             return [];
         }
-        try {
-            $stmts = $this->parser->parse((string) file_get_contents($file)) ?? [];
-        } catch (Error) {
+        $stmts = ResolvedAst::parse($this->parser, (string) file_get_contents($file));
+        if (null === $stmts) {
             return [];
         }
-        $traverser = new NodeTraverser();
-        $traverser->addVisitor(new NameResolver());
-        $stmts = $traverser->traverse($stmts);
 
         $finder = new NodeFinder();
         $found = [];
@@ -121,6 +123,8 @@ final readonly class ThrownMessages
 
     /**
      * @param list<string|null> $segments
+     *
+     * @return array{class: string, method: string, line: int, display: string, regex: string, stable: string}
      */
     private function site(string $class, string $method, int $line, array $segments): array
     {

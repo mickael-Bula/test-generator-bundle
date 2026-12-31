@@ -7,8 +7,7 @@ namespace Mika\TestGeneratorBundle\Command;
 use Mika\TestGeneratorBundle\Manager\SpecManager;
 use Mika\TestGeneratorBundle\Resolver\ClassResolver;
 use Mika\TestGeneratorBundle\Spec\SpecSanitizer;
-use SebastianBergmann\Diff\Differ;
-use SebastianBergmann\Diff\Output\UnifiedDiffOutputBuilder;
+use Mika\TestGeneratorBundle\Util\UnifiedDiff;
 use Symfony\Component\Console\Attribute\AsCommand;
 use Symfony\Component\Console\Command\Command;
 use Symfony\Component\Console\Input\InputArgument;
@@ -64,7 +63,7 @@ final class SpecPreviewCommand extends Command
         $raw = (string) file_get_contents($path);
         $clean = $this->sanitizer->sanitize($raw, $resolved->className);
 
-        $diff = (new Differ(new UnifiedDiffOutputBuilder("--- spec brute\n+++ spec envoyée au LLM\n")))->diff($raw, $clean);
+        $diff = UnifiedDiff::between($raw, $clean, 'spec brute', 'spec envoyée au LLM');
         $output->writeln('' === trim($diff) ? '(aucune modification)' : $diff, OutputInterface::OUTPUT_RAW);
 
         return Command::SUCCESS;

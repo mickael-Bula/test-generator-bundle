@@ -4,11 +4,11 @@ declare(strict_types=1);
 
 namespace Mika\TestGeneratorBundle\Interceptor\Support;
 
+use Mika\TestGeneratorBundle\Quality\TestMethodMark;
+use Mika\TestGeneratorBundle\Reflection\ResolvedAst;
 use Mika\TestGeneratorBundle\Resolver\CoveredClassReader;
-use PhpParser\Error;
 use PhpParser\Node;
 use PhpParser\NodeFinder;
-use PhpParser\NodeTraverser;
 use PhpParser\NodeVisitor\NameResolver;
 use PhpParser\Parser;
 use Symfony\Component\DependencyInjection\Attribute\AsTaggedItem;
@@ -37,14 +37,10 @@ final readonly class SetUpStubShadowingPreFixer implements TestPreFixerInterface
         if (null === $sutClass || !class_exists($sutClass)) {
             return null;
         }
-        try {
-            $stmts = $this->parser->parse($testCode) ?? [];
-        } catch (Error) {
+        $stmts = ResolvedAst::parse($this->parser, $testCode);
+        if (null === $stmts) {
             return null;
         }
-        $traverser = new NodeTraverser();
-        $traverser->addVisitor(new NameResolver());
-        $stmts = $traverser->traverse($stmts);
 
         $finder = new NodeFinder();
         $setUp = null;
@@ -54,7 +50,7 @@ final readonly class SetUpStubShadowingPreFixer implements TestPreFixerInterface
             $existing[strtolower($m->name->toString())] = true;
             if ('setup' === strtolower($m->name->toString())) {
                 $setUp = $m;
-            } elseif ($this->isTest($m)) {
+            } elseif ($m->isPublic() && TestMethodMark::isOn($m)) {
                 $tests[] = $m;
             }
         }
@@ -137,7 +133,11 @@ final readonly class SetUpStubShadowingPreFixer implements TestPreFixerInterface
         return $testCode;
     }
 
-    /** `$this->propriété->expects(…)->method('nom')…;` @return array{property: string, method: string}|null */
+    /**
+     * `$this->propriété->expects(…)->method('nom')…;`
+     *
+     * @return array{property: string, method: string}|null
+     */
     private function stubOf(Node\Stmt\Expression $statement): ?array
     {
         $node = $statement->expr;
@@ -169,26 +169,11 @@ final readonly class SetUpStubShadowingPreFixer implements TestPreFixerInterface
         return false;
     }
 
-    private function isTest(Node\Stmt\ClassMethod $m): bool
-    {
-        if (!$m->isPublic()) {
-            return false;
-        }
-        if (str_starts_with(strtolower($m->name->toString()), 'test')) {
-            return true;
-        }
-        foreach ($m->attrGroups as $group) {
-            foreach ($group->attrs as $attr) {
-                if ('PHPUnit\Framework\Attributes\Test' === $attr->name->toString()) {
-                    return true;
-                }
-            }
-        }
-
-        return false;
-    }
-
-    /** Classe mockée par une propriété du test : `private X&MockObject $p;` ou `MockObject|X`. */
+    /**
+     * Classe mockée par une propriété du test : `private X&MockObject $p;` ou `MockObject|X`.
+     *
+     * @param array<Node> $stmts statements déjà passés par NameResolver
+     */
     private function dependencyOf(array $stmts, string $property): ?string
     {
         foreach ((new NodeFinder())->findInstanceOf($stmts, Node\Stmt\Property::class) as $prop) {
@@ -211,30 +196,18 @@ final readonly class SetUpStubShadowingPreFixer implements TestPreFixerInterface
         return null;
     }
 
-    /** Le test appelle-t-il l'une de ces méthodes sur le SUT (propriété du test ou variable locale créée avec `new`) ? */
+    /**
+     * Le test appelle-t-il l'une de ces méthodes sur le SUT (propriété du test ou variable locale créée avec `new`) ?
+     *
+     * @param list<string> $names
+     */
     private function callsAny(Node\Stmt\ClassMethod $test, ?string $sutProperty, string $sutClass, array $names): bool
     {
-        $finder = new NodeFinder();
-        $sutVars = [];
-        foreach ($finder->findInstanceOf($test->stmts ?? [], Node\Expr\Assign::class) as $assign) {
-            if ($assign->var instanceof Node\Expr\Variable && \is_string($assign->var->name)
-                && $assign->expr instanceof Node\Expr\New_ && $assign->expr->class instanceof Node\Name
-                && $assign->expr->class->toString() === $sutClass) {
-                $sutVars[$assign->var->name] = true;
-            }
-        }
+        $body = $test->stmts ?? [];
+        $sut = SutReceiver::in($body, $sutClass, $sutProperty);
 
-        foreach ($finder->findInstanceOf($test->stmts ?? [], Node\Expr\MethodCall::class) as $call) {
-            if (!$call->name instanceof Node\Identifier || !\in_array($call->name->toString(), $names, true)) {
-                continue;
-            }
-            $receiver = $call->var;
-            if ($receiver instanceof Node\Expr\PropertyFetch && null !== $sutProperty
-                && $receiver->var instanceof Node\Expr\Variable && 'this' === $receiver->var->name
-                && $receiver->name instanceof Node\Identifier && $receiver->name->toString() === $sutProperty) {
-                return true;
-            }
-            if ($receiver instanceof Node\Expr\Variable && \is_string($receiver->name) && isset($sutVars[$receiver->name])) {
+        foreach ((new NodeFinder())->findInstanceOf($body, Node\Expr\MethodCall::class) as $call) {
+            if ($call->name instanceof Node\Identifier && \in_array($call->name->toString(), $names, true) && $sut->is($call->var)) {
                 return true;
             }
         }

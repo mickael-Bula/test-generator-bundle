@@ -101,7 +101,7 @@ final class ReportBlocksByTestTest extends TestCase
             'testUpdatePositionsCurrentPriceWithNoRunningPositions',
         ], $names);
 
-        // ET les tests ignorés gardent leur en-tête de section : c'est ce qui permet à TestGeneratorV2 de ne pas les réparer
+        // ET les tests ignorés gardent leur en-tête de section : c'est ce qui permet à TestGenerator de ne pas les réparer
         foreach (['testProcessSingleDayWithNoUpperRangeAdjustment', 'testUpdatePositionsCurrentPriceWithNoRunningPositions'] as $skipped) {
             self::assertMatchesRegularExpression('/^There (?:was|were) \d+ skipped tests?:/', $byTest[$skipped]);
         }

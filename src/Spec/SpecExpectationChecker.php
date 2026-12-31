@@ -16,6 +16,8 @@ final readonly class SpecExpectationChecker
     }
 
     /**
+     * @param \ReflectionClass<object> $sut
+     *
      * @return string|null la section de la méthode, vérifiée ; null s'il ne reste ni cas de test ni data provider
      */
     public function check(string $chunk, \ReflectionClass $sut, \ReflectionMethod $method): ?string
@@ -89,7 +91,10 @@ final readonly class SpecExpectationChecker
         return substr_replace($chunk, $removed === \count($rows) ? '' : implode("\n", $lines) . $trailing, $position, \strlen($section));
     }
 
-    /** @param list<array{class: string, method: string, line: int, display: string, regex: string, stable: string}> $sites */
+    /**
+     * @param list<array{class: string, method: string, line: int, display: string, regex: string, stable: string}> $sites
+     * @param list<string> $classes exceptions créées dans le SUT
+     */
     private function checkCase(string $block, \ReflectionMethod $method, array $sites, array $classes): ?string
     {
         $title = 1 === preg_match('/^#### `(\w+)`/', $block, $t) ? $t[1] : '?';
@@ -117,6 +122,7 @@ final readonly class SpecExpectationChecker
 
     /**
      * @param list<array{class: string, method: string, line: int, display: string, regex: string, stable: string}> $sites
+     * @param list<string> $classes
      */
     private function checkException(string $block, string $title, string $class, \ReflectionMethod $method, array $sites, array $classes): ?string
     {
@@ -164,6 +170,8 @@ final readonly class SpecExpectationChecker
 
     /**
      * @param list<array{class: string, method: string, line: int, display: string, regex: string, stable: string}> $sites
+     *
+     * @return array{class: string, method: string, line: int, display: string, regex: string, stable: string}|null
      */
     private function matching(string $spec, array $sites): ?array
     {
@@ -186,6 +194,8 @@ final readonly class SpecExpectationChecker
 
     /**
      * Texte exploitable d'un `throw` : sa partie fixe la plus longue, ou son message complet s'il n'a aucune partie dynamique.
+     *
+     * @param array{class: string, method: string, line: int, display: string, regex: string, stable: string} $site
      */
     private function usable(array $site): ?string
     {

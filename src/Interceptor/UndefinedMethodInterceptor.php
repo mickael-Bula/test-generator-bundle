@@ -36,6 +36,9 @@ final readonly class UndefinedMethodInterceptor implements ErrorInterceptorInter
         return '' === $md ? null : $md . "N'appelle que des méthodes existantes de ces listes ; n'en invente aucune.\n";
     }
 
+    /**
+     * @param \ReflectionClass<object> $reflectionClass
+     */
     private function hint(\ReflectionClass $reflectionClass, string $missing): string
     {
         $base = strtolower((string) preg_replace('/^(set|get|is|has|add|remove)(?=[A-Z])/', '', $missing));

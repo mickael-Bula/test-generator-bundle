@@ -4,10 +4,8 @@ declare(strict_types=1);
 
 namespace Mika\TestGeneratorBundle\Interceptor\Support;
 
-use PhpParser\Error;
+use Mika\TestGeneratorBundle\Reflection\ResolvedAst;
 use PhpParser\Node;
-use PhpParser\NodeTraverser;
-use PhpParser\NodeVisitor\NameResolver;
 use PhpParser\Parser;
 use Symfony\Component\DependencyInjection\Attribute\AsTaggedItem;
 
@@ -27,14 +25,10 @@ final readonly class VoidAssignmentPreFixer implements TestPreFixerInterface
             return null;
         }
 
-        try {
-            $stmts = $this->parser->parse($testCode) ?? [];
-        } catch (Error) {
+        $stmts = ResolvedAst::parse($this->parser, $testCode);
+        if (null === $stmts) {
             return null;
         }
-        $traverser = new NodeTraverser();
-        $traverser->addVisitor(new NameResolver());
-        $stmts = $traverser->traverse($stmts);
 
         $edits = []; // position de début => [position de fin, remplacement]
         foreach ($this->finder->find($stmts) as $f) {
@@ -53,16 +47,8 @@ final readonly class VoidAssignmentPreFixer implements TestPreFixerInterface
             }
             $edits[$statement->getStartFilePos()] = [$statement->getEndFilePos(), implode("\n" . $indent, $lines)];
         }
-        if ([] === $edits) {
-            return null;
-        }
 
-        krsort($edits); // de la fin vers le début : les positions restent valides
-        foreach ($edits as $start => [$end, $replacement]) {
-            $testCode = substr_replace($testCode, $replacement, $start, $end - $start + 1);
-        }
-
-        return $testCode;
+        return SourceEdits::replace($testCode, $edits);
     }
 
     private function text(string $code, Node $node): string

@@ -4,9 +4,8 @@ declare(strict_types=1);
 
 namespace Mika\TestGeneratorBundle\Interceptor\Support;
 
-use PhpParser\Error;
+use Mika\TestGeneratorBundle\Reflection\ResolvedAst;
 use PhpParser\Node;
-use PhpParser\NodeTraverser;
 use PhpParser\NodeVisitor\NameResolver;
 use PhpParser\Parser;
 use Symfony\Component\DependencyInjection\Attribute\AsTaggedItem;
@@ -32,14 +31,10 @@ final readonly class LiteralTypePreFixer implements TestPreFixerInterface
             return null;
         }
 
-        try {
-            $stmts = $this->parser->parse($testCode) ?? [];
-        } catch (Error) {
+        $stmts = ResolvedAst::parse($this->parser, $testCode);
+        if (null === $stmts) {
             return null;
         }
-        $traverser = new NodeTraverser();
-        $traverser->addVisitor(new NameResolver());
-        $stmts = $traverser->traverse($stmts);
 
         $edits = []; // position de début => [position de fin, remplacement]
         foreach ($arguments as $e) {
@@ -48,16 +43,8 @@ final readonly class LiteralTypePreFixer implements TestPreFixerInterface
         foreach ($returns as $e) {
             $this->plan($edits, $this->returnedValue($stmts, $e), $e['expected']);
         }
-        if ([] === $edits) {
-            return null;
-        }
 
-        krsort($edits); // de la fin vers le début : les positions restent valides
-        foreach ($edits as $start => [$end, $replacement]) {
-            $testCode = substr_replace($testCode, $replacement, $start, $end - $start + 1);
-        }
-
-        return $testCode;
+        return SourceEdits::replace($testCode, $edits);
     }
 
     /**
@@ -73,6 +60,9 @@ final readonly class LiteralTypePreFixer implements TestPreFixerInterface
 
     /**
      * L'expression passée à l'argument en cause, positionnel ou nommé (appel de méthode, statique ou `new`).
+     *
+     * @param array<Node> $stmts statements déjà passés par NameResolver
+     * @param array{class: string, method: string, pos: string, param: string, expected: string, line: string} $e
      */
     private function passedArgument(array $stmts, array $e): ?Node\Expr
     {
@@ -81,6 +71,9 @@ final readonly class LiteralTypePreFixer implements TestPreFixerInterface
 
     /**
      * L'argument de `willReturn()` dans la chaîne `->method('nom')->willReturn(…)`.
+     *
+     * @param array<Node> $stmts statements déjà passés par NameResolver
+     * @param array{method: string, expected: string, line: string} $e
      */
     private function returnedValue(array $stmts, array $e): ?Node\Expr
     {
@@ -89,7 +82,7 @@ final readonly class LiteralTypePreFixer implements TestPreFixerInterface
             && 'willReturn' === $n->name->toString()
             && $this->stubs($n, $e['method']));
 
-        $arg = $call?->args[0] ?? null;
+        $arg = $call instanceof Node\Expr\MethodCall ? ($call->args[0] ?? null) : null;
 
         return $arg instanceof Node\Arg ? $arg->value : null;
     }

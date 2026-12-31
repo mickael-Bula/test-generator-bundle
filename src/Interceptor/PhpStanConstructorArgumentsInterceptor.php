@@ -18,7 +18,7 @@ final class PhpStanConstructorArgumentsInterceptor implements ErrorInterceptorIn
         return 1 === preg_match(self::PATTERN, $errorOutput);
     }
 
-    public function intercept(string $errorOutput): ?string
+    public function intercept(string $errorOutput): string
     {
         preg_match_all(self::PATTERN, $errorOutput, $matches, PREG_SET_ORDER);
 
@@ -65,6 +65,8 @@ final class PhpStanConstructorArgumentsInterceptor implements ErrorInterceptorIn
     }
 
     /**
+     * @param \ReflectionClass<object> $class
+     *
      * @return list<string>
      */
     private function mutators(\ReflectionClass $class): array

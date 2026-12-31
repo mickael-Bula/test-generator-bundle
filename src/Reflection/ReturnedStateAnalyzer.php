@@ -4,11 +4,8 @@ declare(strict_types=1);
 
 namespace Mika\TestGeneratorBundle\Reflection;
 
-use PhpParser\Error;
 use PhpParser\Node;
 use PhpParser\NodeFinder;
-use PhpParser\NodeTraverser;
-use PhpParser\NodeVisitor\NameResolver;
 use PhpParser\Parser;
 use PhpParser\PrettyPrinter\Standard;
 
@@ -43,14 +40,10 @@ final readonly class ReturnedStateAnalyzer
         if (false === $file) {
             return [];
         }
-        try {
-            $stmts = $this->parser->parse((string) file_get_contents($file)) ?? [];
-        } catch (Error) {
+        $stmts = ResolvedAst::parse($this->parser, (string) file_get_contents($file));
+        if (null === $stmts) {
             return [];
         }
-        $traverser = new NodeTraverser();
-        $traverser->addVisitor(new NameResolver()); // noms complets : le LLM n'a pas à les deviner
-        $stmts = $traverser->traverse($stmts);
 
         $node = (new NodeFinder())->findFirst($stmts, static fn (Node $n): bool => $n instanceof Node\Stmt\ClassMethod
             && 0 === strcasecmp($n->name->toString(), $method->getName()));
@@ -132,6 +125,8 @@ final readonly class ReturnedStateAnalyzer
 
     /**
      * `setIsCore` => `isCore`, `setQuantity` => `getQuantity` ; null si aucun accesseur public ne correspond.
+     *
+     * @param \ReflectionClass<object> $class
      */
     private function getterFor(\ReflectionClass $class, string $property): ?string
     {

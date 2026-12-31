@@ -108,7 +108,7 @@ PHP;
     {
         // ALORS
         self::assertTrue($this->builder()->supports('method_fixer'));
-        self::assertFalse($this->builder()->supports('fixer_v2'));
+        self::assertFalse($this->builder()->supports('fixer'));
     }
 
     #[Test]

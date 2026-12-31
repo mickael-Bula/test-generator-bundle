@@ -34,16 +34,8 @@ final readonly class MockCountPreFixer implements TestPreFixerInterface
             };
             $edits[$start] = [$m->getEndFilePos(), $prefix . $replacement];
         }
-        if ([] === $edits) {
-            return null;
-        }
 
-        krsort($edits);
-        foreach ($edits as $start => [$end, $replacement]) {
-            $testCode = substr_replace($testCode, $replacement, $start, $end - $start + 1);
-        }
-
-        return $testCode;
+        return SourceEdits::replace($testCode, $edits);
     }
 
     /**
