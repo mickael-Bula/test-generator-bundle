@@ -104,6 +104,9 @@ final class FunctionalScenarioParser
         );
     }
 
+    /**
+     * @return 'context'|'steps'|'expectations'
+     */
     private function sectionOf(string $heading, int $line): string
     {
         $key = TextNormalizer::fold($heading);
@@ -177,7 +180,7 @@ final class FunctionalScenarioParser
         // Aller sur « /chemin »
         if (1 === preg_match('/^(?:aller|naviguer|se rendre|retourner|revenir)\s+(?:sur|a|vers)\s+(?:la page\s+)?(?:\{(\d+)\}|(\/\S*))$/', $folded, $m)
             || 1 === preg_match('/^ouvrir\s+(?:la page\s+)?(?:\{(\d+)\}|(\/\S*))$/', $folded, $m)) {
-            $path = '' !== ($m[1] ?? '') ? $values[(int) $m[1]] : $this->originalTail($template, '/(\/\S*)$/u');
+            $path = '' !== $m[1] ? $values[(int) $m[1]] : $this->originalTail($template, '/(\/\S*)$/u');
             if (!str_starts_with($path, '/')) {
                 throw ScenarioParseException::atLine($line, 'la page visée doit être un chemin commençant par « / »', $text);
             }
@@ -222,11 +225,11 @@ final class FunctionalScenarioParser
 
         // L'URL contient … / L'URL est …
         if (1 === preg_match('/^l\'?url\s+(?:contient|inclut|comprend)\s+(?:\{(\d+)\}|(\S+))$/', $folded, $m)) {
-            return $make(ExpectationType::UrlContains, '' !== ($m[1] ?? '') ? $values[(int) $m[1]] : $this->originalTail($template, '/(\S+)$/u'));
+            return $make(ExpectationType::UrlContains, '' !== $m[1] ? $values[(int) $m[1]] : $this->originalTail($template, '/(\S+)$/u'));
         }
 
         if (1 === preg_match('/^l\'?url\s+(?:est|vaut|doit etre|devient)\s+(?:\{(\d+)\}|(\S+))$/', $folded, $m)) {
-            return $make(ExpectationType::UrlIs, $this->normalizeUrl('' !== ($m[1] ?? '') ? $values[(int) $m[1]] : $this->originalTail($template, '/(\S+)$/u')));
+            return $make(ExpectationType::UrlIs, $this->normalizeUrl('' !== $m[1] ? $values[(int) $m[1]] : $this->originalTail($template, '/(\S+)$/u')));
         }
 
         // Le panneau « X » est ouvert / fermé

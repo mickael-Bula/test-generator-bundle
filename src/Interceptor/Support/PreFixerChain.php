@@ -23,6 +23,8 @@ final readonly class PreFixerChain
      * Un seul correcteur par passe : les numéros de ligne d'un rapport ne valent que pour le code d'origine.
      * La passe suivante relance PHPUnit/PHPStan et donne un rapport à jour.
      *
+     * @param list<class-string> $skip correcteurs à ne pas essayer
+     *
      * @return array{code: string, fixer: class-string}|null
      */
     public function apply(string $errorOutput, string $testCode, array $skip = []): ?array

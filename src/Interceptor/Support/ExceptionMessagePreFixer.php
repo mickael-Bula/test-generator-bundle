@@ -55,7 +55,10 @@ final readonly class ExceptionMessagePreFixer implements TestPreFixerInterface
                 continue; // le message réel ne vient d'aucun `throw` du SUT : on ne touche à rien
             }
             $test = $finder->findFirst($stmts, static fn (Node $n): bool => $n instanceof Node\Stmt\ClassMethod && $n->name->toString() === $f['test']);
-            foreach ($finder->findInstanceOf($test?->stmts ?? [], Node\Expr\MethodCall::class) as $call) {
+            if (!$test instanceof Node\Stmt\ClassMethod) {
+                continue;
+            }
+            foreach ($finder->findInstanceOf($test->stmts ?? [], Node\Expr\MethodCall::class) as $call) {
                 $arg = $call->args[0] ?? null;
                 if ($call->name instanceof Node\Identifier && 'expectExceptionMessage' === $call->name->toString()
                     && $arg instanceof Node\Arg && $arg->value instanceof Node\Scalar\String_ && $arg->value->value === $f['expected']) {
@@ -63,20 +66,14 @@ final readonly class ExceptionMessagePreFixer implements TestPreFixerInterface
                 }
             }
         }
-        if ([] === $edits) {
-            return null;
-        }
 
-        krsort($edits); // de la fin vers le début : les positions restent valides
-        foreach ($edits as $start => [$end, $literal]) {
-            $testCode = substr_replace($testCode, $literal, $start, $end - $start + 1);
-        }
-
-        return $testCode;
+        return SourceEdits::replace($testCode, $edits);
     }
 
     /**
      * Fragment stable du message du `throw` correspondant (le message entier s'il n'a pas de partie fixe assez longue).
+     *
+     * @param list<array{class: string, method: string, line: int, display: string, regex: string, stable: string}> $sites
      */
     private function stable(string $actual, array $sites): ?string
     {

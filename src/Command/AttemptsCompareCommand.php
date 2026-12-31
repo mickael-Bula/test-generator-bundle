@@ -6,7 +6,7 @@ namespace Mika\TestGeneratorBundle\Command;
 
 use Mika\TestGeneratorBundle\Interceptor\Support\ProblemSignatures;
 use Mika\TestGeneratorBundle\Resolver\CoveredClassReader;
-use Mika\TestGeneratorBundle\Service\TestGeneratorV2;
+use Mika\TestGeneratorBundle\Service\TestGenerator;
 use Symfony\Component\Console\Attribute\AsCommand;
 use Symfony\Component\Console\Command\Command;
 use Symfony\Component\Console\Formatter\OutputFormatter;
@@ -25,7 +25,7 @@ final class AttemptsCompareCommand extends Command
 {
     public function __construct(
         #[Autowire('%kernel.project_dir%/var/failed_tests/attempts')] private readonly string $attemptsDir,
-        private readonly TestGeneratorV2 $generator,
+        private readonly TestGenerator $generator,
         private readonly CoveredClassReader $coveredClass,
     ) {
         parent::__construct();
@@ -91,7 +91,7 @@ final class AttemptsCompareCommand extends Command
                 $green = $result['valid'];
                 $current = $green ? [] : ProblemSignatures::of($result['output']);
                 $tests = 1 === preg_match('/^(?:Tests: (\d+)|OK \((\d+) tests?)/m', $result['output'], $t)
-                    ? (int) ('' !== $t[1] ? $t[1] : ($t[2] ?? 0))
+                    ? (int) ('' !== $t[1] ? $t[1] : $t[2])
                     : null;
                 $remaining = $green ? 'vert' : sprintf('%d/%s', \count($current), $tests ?? '?');
 

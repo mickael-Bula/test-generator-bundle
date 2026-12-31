@@ -14,6 +14,9 @@ use PHPUnit\Framework\MockObject\MockObject;
 use PHPUnit\Framework\TestCase;
 use Random\RandomException;
 use Symfony\Component\Console\Command\Command;
+use Symfony\Component\Console\Input\ArrayInput;
+use Symfony\Component\Console\Output\NullOutput;
+use Symfony\Component\Console\Style\SymfonyStyle;
 use Symfony\Component\Console\Tester\CommandTester;
 use Symfony\Component\Filesystem\Filesystem;
 use Symfony\Component\HttpKernel\KernelInterface;
@@ -256,5 +259,25 @@ final class DatabaseResolverCommandTest extends TestCase
 
         // ALORS
         $this->assertSame(Command::SUCCESS, $exitCode);
+    }
+
+    #[Test]
+    public function testDisplayMessageRefuseUnTypeInconnu(): void
+    {
+        // ÉTANT DONNÉ un type de message qui n'existe pas
+        $command = new DatabaseResolverCommand(
+            $this->resolver,
+            $this->createMock(KernelInterface::class),
+            $this->tempDir,
+            $this->createMock(DamaTestBundleResolver::class),
+        );
+        $infos = new DatabaseInfosDto('app', 'postgresql', true, true, false);
+
+        // ALORS l'erreur nomme le type reçu et les types acceptés
+        $this->expectException(\InvalidArgumentException::class);
+        $this->expectExceptionMessage('Type de message inconnu : "info" (attendu : warning, error ou success).');
+
+        // QUAND on affiche le message
+        $command->displayMessage(new SymfonyStyle(new ArrayInput([]), new NullOutput()), $infos, $infos, 'info', 'Message');
     }
 }

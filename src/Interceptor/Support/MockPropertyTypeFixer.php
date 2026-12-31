@@ -4,11 +4,9 @@ declare(strict_types=1);
 
 namespace Mika\TestGeneratorBundle\Interceptor\Support;
 
-use PhpParser\Error;
+use Mika\TestGeneratorBundle\Reflection\ResolvedAst;
 use PhpParser\Node;
 use PhpParser\NodeFinder;
-use PhpParser\NodeTraverser;
-use PhpParser\NodeVisitor\NameResolver;
 use PhpParser\Parser;
 use Symfony\Component\DependencyInjection\Attribute\AsTaggedItem;
 
@@ -29,14 +27,10 @@ final readonly class MockPropertyTypeFixer implements TestPreFixerInterface
             return null;
         }
 
-        try {
-            $stmts = $this->parser->parse($testCode) ?? [];
-        } catch (Error) {
+        $stmts = ResolvedAst::parse($this->parser, $testCode);
+        if (null === $stmts) {
             return null;
         }
-        $traverser = new NodeTraverser();
-        $traverser->addVisitor(new NameResolver());
-        $stmts = $traverser->traverse($stmts);
 
         $finder = new NodeFinder();
         $edits = []; // position de début => [position de fin, remplacement]
@@ -56,7 +50,9 @@ final readonly class MockPropertyTypeFixer implements TestPreFixerInterface
                 && $n->var->var instanceof Node\Expr\Variable
                 && 'this' === $n->var->var->name
                 && $n->var->name instanceof Node\Identifier);
-            if (null === $call) {
+            if (!$call instanceof Node\Expr\MethodCall
+                || !$call->var instanceof Node\Expr\PropertyFetch
+                || !$call->var->name instanceof Node\Identifier) {
                 continue;
             }
 
@@ -64,9 +60,9 @@ final readonly class MockPropertyTypeFixer implements TestPreFixerInterface
             $property = $finder->findFirst($stmts, static fn (Node $n): bool => $n instanceof Node\Stmt\Property
                 && [] !== array_filter($n->props, static fn ($p): bool => $p->name->toString() === $propName));
 
-            $type = $property?->type;
+            $type = $property instanceof Node\Stmt\Property ? $property->type : null;
             $inner = $type instanceof Node\NullableType ? $type->type : $type; // `?X` devient `X&MockObject`
-            if (!$inner instanceof Node\Name || $inner->toString() !== $e['class']) {
+            if (null === $type || !$inner instanceof Node\Name || $inner->toString() !== $e['class']) {
                 continue; // type déjà intersection/union, ou propriété non typée : on laisse au LLM
             }
 
@@ -79,15 +75,6 @@ final readonly class MockPropertyTypeFixer implements TestPreFixerInterface
             ];
         }
 
-        if ([] === $edits) {
-            return null;
-        }
-
-        krsort($edits); // de la fin vers le début : les positions restent valides
-        foreach ($edits as $start => [$end, $replacement]) {
-            $testCode = substr_replace($testCode, $replacement, $start, $end - $start + 1);
-        }
-
-        return $testCode;
+        return SourceEdits::replace($testCode, $edits);
     }
 }

@@ -4,158 +4,126 @@ declare(strict_types=1);
 
 namespace Mika\TestGeneratorBundle\Tests\Service;
 
-use PHPUnit\Framework\TestCase;
-use PHPUnit\Framework\Attributes\Test;
-use PHPUnit\Framework\MockObject\MockObject;
-use Symfony\Component\Filesystem\Filesystem;
-use PHPUnit\Framework\Attributes\CoversClass;
-use Mika\TestGeneratorBundle\Llm\LlmClientFactory;
-use Mika\TestGeneratorBundle\Service\TestGenerator;
-use Mika\TestGeneratorBundle\Service\PhpStanRunner;
-use Mika\TestGeneratorBundle\Llm\LlmClientInterface;
-use Mika\TestGeneratorBundle\Service\PhpUnitTestRunner;
-use Mika\TestGeneratorBundle\Validator\PhpSyntaxValidator;
-use Mika\TestGeneratorBundle\Validator\SyntaxValidationResult;
 use Mika\TestGeneratorBundle\Exception\TestCorrectionException;
-use Mika\TestGeneratorBundle\PromptBuilder\TestPromptBuilderInterface;
+use Mika\TestGeneratorBundle\PromptBuilder\FunctionalTestPromptBuilder;
+use Mika\TestGeneratorBundle\Service\TestGenerator;
+use Mika\TestGeneratorBundle\Tests\TestGenerator\Support\FixtureTestClass;
+use Mika\TestGeneratorBundle\Tests\TestGenerator\Support\GeneratorHarness;
+use Mika\TestGeneratorBundle\Tests\TestGenerator\Support\ScriptedLlmClient;
+use Mika\TestGeneratorBundle\Tests\TestGenerator\Support\StubUnitPromptBuilder;
+use PHPUnit\Framework\Attributes\CoversClass;
+use PHPUnit\Framework\Attributes\Test;
+use PHPUnit\Framework\TestCase;
 
 #[CoversClass(TestGenerator::class)]
-class TestGeneratorTest extends TestCase
+final class TestGeneratorTest extends TestCase
 {
-    private MockObject&LlmClientFactory $llmFactory;
-    private MockObject&PhpUnitTestRunner $testRunner;
-    private MockObject&PhpSyntaxValidator $syntaxValidator;
-    private array $promptBuilders;
-    private TestGenerator $generator;
+    private ?GeneratorHarness $harness = null;
 
-    protected function setUp(): void
+    protected function tearDown(): void
     {
-        $this->llmFactory = $this->createMock(LlmClientFactory::class);
-        $this->testRunner = $this->createMock(PhpUnitTestRunner::class);
-        $this->syntaxValidator = $this->createMock(PhpSyntaxValidator::class);
-        $this->promptBuilders = [$this->createMock(TestPromptBuilderInterface::class)];
-        $phpStanRunner = $this->createMock(PhpStanRunner::class);
-        $phpStanRunner->method('analyze')->willReturn(['success' => true, 'output' => '']);
-
-        $tempDir = sys_get_temp_dir();
-        
-        $this->generator = new TestGenerator(
-            $this->llmFactory,
-            $this->testRunner,
-            $this->syntaxValidator,
-            $this->promptBuilders,
-            $phpStanRunner,
-            new Filesystem(),
-            $tempDir,
-        );
+        $this->harness?->cleanup();
+        $this->harness = null;
     }
 
-    /**
-     * @throws \ReflectionException
-     */
     #[Test]
     public function testReturnsBuilderWhenTypeIsSupported(): void
     {
-        // ÉTANT DONNÉ
-        $this->promptBuilders[0]->method('supports')->with('unit')->willReturn(true);
+        // ÉTANT DONNÉ un LLM qui renvoie un test vert
+        $h = $this->harness([$this->greenCode()]);
 
-        // QUAND
-        $reflection = new \ReflectionClass(TestGenerator::class);
-        $method = $reflection->getMethod('getPromptBuilder');
-        $result = $method->invoke($this->generator, 'unit');
+        // QUAND on génère un test unitaire
+        $this->generate($h, 'unit');
 
-        // ALORS
-        $this->assertSame($this->promptBuilders[0], $result);
+        // ALORS le prompt vient du constructeur « unit »
+        self::assertSame('PROMPT UNITAIRE', $h->client->conversations[0][0]['content']);
     }
 
-    /**
-     * @throws \ReflectionException
-     */
+    #[Test]
+    public function testFunctionalTypeUsesFunctionalBuilder(): void
+    {
+        // ÉTANT DONNÉ un LLM qui renvoie un test vert
+        $h = $this->harness([$this->greenCode()]);
+
+        // QUAND on génère un test fonctionnel
+        $code = $this->generate($h, 'functional');
+
+        // ALORS le prompt demande un WebTestCase, et le code est livré
+        self::assertStringContainsString('WebTestCase', $h->client->conversations[0][0]['content']);
+        self::assertStringContainsString('testAlpha', $code);
+    }
+
     #[Test]
     public function testThrowsExceptionWhenNoBuilderSupportsType(): void
     {
-        // ÉTANT DONNÉ
-        $this->promptBuilders[0]->method('supports')->willReturn(false);
-
-        // ALORS
         $this->expectException(\InvalidArgumentException::class);
         $this->expectExceptionMessage('Aucun prompt builder trouvé pour le type "unknown".');
 
-        // QUAND
-        $reflection = new \ReflectionClass(TestGenerator::class);
-        $method = $reflection->getMethod('getPromptBuilder');
-        $method->invoke($this->generator, 'unknown');
+        $this->generate($this->harness([]), 'unknown');
     }
 
-    /**
-     * @throws \JsonException
-     */
     #[Test]
-    public function testGenerateForClassThrowsExceptionOnMaxAttempts(): void
+    public function testGenerateForClassThrowsExceptionAndSavesFailedTestOnMaxAttempts(): void
     {
-        // ÉTANT DONNÉ
-        $client = $this->createMock(LlmClientInterface::class);
-        $this->llmFactory->method('getClient')->willReturn($client);
-        $this->llmFactory->method('getDefaultModel')->willReturn('gpt-4');
-        $this->promptBuilders[0]->method('supports')->willReturn(true);
-        $this->promptBuilders[0]->method('buildPrompt')->willReturn(['system' => '', 'user' => '']);
-        $client->method('call')->willReturn('class Test {}');
-        $this->syntaxValidator->method('validate')->willReturn(SyntaxValidationResult::success());
-        $this->testRunner->method('runTest')->willReturn(['success' => false, 'output' => 'fail']);
+        // ÉTANT DONNÉ un LLM dont le code provoque toujours une erreur fatale
+        $fatal = FixtureTestClass::build(FixtureTestClass::fatalMethod('testAlpha'));
+        $h = $this->harness([$fatal, $fatal, $fatal]);
 
-        // ALORS
-        $this->expectException(TestCorrectionException::class);
-        $this->expectExceptionMessageMatches(
-            '/Impossible de générer un test valide \(PHPUnit\) pour Foo après 3 tentatives\./'
-        );
+        // QUAND on génère
+        try {
+            $this->generate($h, 'unit');
+            self::fail('Une TestCorrectionException était attendue.');
+        } catch (TestCorrectionException $e) {
+            // ALORS l'échec indique où le test est conservé
+            self::assertStringContainsString('Impossible de générer un test valide (PHPUnit) pour Foo.', $e->getMessage());
+            self::assertStringContainsString('Sauvegardé dans : ' . $h->dir . '/failed_tests/', $e->getMessage());
+        }
 
-        // QUAND
-        $this->generator->generateForClass('class Foo {}', 'src/Foo.php', 'App\Foo', 'Foo');
+        // ET trois tentatives ont eu lieu
+        self::assertSame(3, $h->client->callCount());
+        self::assertCount(3, $h->runner->runs);
+
+        // ET le test et son rapport sont écrits
+        $files = glob($h->dir . '/failed_tests/*_Foo_FailedTest.php') ?: [];
+        self::assertCount(1, $files);
+        self::assertStringEqualsFile($files[0], $fatal);
+        self::assertStringContainsString('PHP Fatal error', (string) file_get_contents(substr($files[0], 0, -4) . '.log'));
     }
 
     #[Test]
     public function testReplaceDynamicHeadersInExistingTestCode(): void
     {
-        // ÉTANT DONNÉ
-        $existing = 'namespace App\Tests; class FooTest {}';
-
-        // QUAND
-        $result = $this->generator->replaceDynamicHeadersInExistingTestCode(
-            $existing,
+        $result = $this->harness([])->generator->replaceDynamicHeadersInExistingTestCode(
+            'namespace App\Tests; class FooTest {}',
             'App\Tests',
-            'Foo'
+            'Foo',
         );
 
-        // ALORS
-        $this->assertSame('namespace App\Tests\Dynamic; class FooDynamicTest {}', $result);
+        self::assertSame('namespace App\Tests\Dynamic; class FooDynamicTest {}', $result);
     }
 
     /**
-     * @throws \JsonException
+     * @param list<string> $responses
      */
-    #[Test]
-    public function testGenerateForClassSavesFailedTestOnMaxAttempts(): void
+    private function harness(array $responses): GeneratorHarness
     {
-        // ÉTANT DONNÉ
-        $client = $this->createMock(LlmClientInterface::class);
-        $this->llmFactory->method('getClient')->willReturn($client);
-        $this->llmFactory->method('getDefaultModel')->willReturn('gpt-4');
+        return $this->harness = new GeneratorHarness($responses, [new StubUnitPromptBuilder(), new FunctionalTestPromptBuilder()]);
+    }
 
-        // Configurer le builder pour qu'il gère les types 'unit' et 'fixer'
-        $this->promptBuilders[0]->method('supports')->willReturn(true);
-        $this->promptBuilders[0]->method('buildPrompt')->willReturn(['system' => '', 'user' => '']);
-
-        $client->method('call')->willReturn('class FooTest {}');
-        $this->syntaxValidator->method('validate')->willReturn(SyntaxValidationResult::success());
-        $this->testRunner->method('runTest')->willReturn(['success' => false, 'output' => 'PHPUnit error']);
-
-        // ALORS
-        $this->expectException(TestCorrectionException::class);
-        $this->expectExceptionMessageMatches(
-            '/Impossible de générer un test valide \(PHPUnit\) pour Foo après 3 tentatives. Sauvegardé dans :/'
+    private function generate(GeneratorHarness $h, string $type): string
+    {
+        return $h->generator->generateForClass(
+            FixtureTestClass::SUT_CODE,
+            'src/Service/Foo.php',
+            'App\Service\Foo',
+            'Foo',
+            type: $type,
+            provider: ScriptedLlmClient::PROVIDER,
         );
+    }
 
-        // QUAND
-        $this->generator->generateForClass('class Foo {}', 'src/Foo.php', 'App\Foo', 'Foo');
+    private function greenCode(): string
+    {
+        return FixtureTestClass::build(FixtureTestClass::method('testAlpha'));
     }
 }

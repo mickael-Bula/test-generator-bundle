@@ -28,7 +28,11 @@ final class CollectionOrArrayTypeErrorInterceptor implements ErrorInterceptorInt
         return [] === $blocks ? null : implode("\n", $blocks);
     }
 
-    /** Seules les erreurs dont le type ATTENDU est une collection ; `null given` revient à NullArgumentTypeErrorInterceptor. */
+    /**
+     * Seules les erreurs dont le type ATTENDU est une collection ; `null given` revient à NullArgumentTypeErrorInterceptor.
+     *
+     * @return list<array{class: string, method: string, pos: string, arg: string, expected: string, given: string}>
+     */
     private function errors(string $output): array
     {
         preg_match_all(self::PATTERN, $output, $m, PREG_SET_ORDER);
@@ -39,6 +43,9 @@ final class CollectionOrArrayTypeErrorInterceptor implements ErrorInterceptorInt
         ));
     }
 
+    /**
+     * @param array{class: string, method: string, pos: string, arg: string, expected: string, given: string} $e
+     */
     private function describe(array $e): string
     {
         $expected = trim($e['expected']);
@@ -56,6 +63,7 @@ final class CollectionOrArrayTypeErrorInterceptor implements ErrorInterceptorInt
         $wrap = match (true) {
             'array' === strtolower($type) => 'un tableau littéral `[...]` (un `ArrayIterator` ou une collection ne conviennent pas à `array`)',
             'iterable' === strtolower($type) => 'un tableau littéral `[...]` ou `new \ArrayIterator([...])`',
+            // @phpstan-ignore function.impossibleType (doctrine/collections est absent ici, mais peut exister dans le projet hôte)
             class_exists(self::ARRAY_COLLECTION) && is_a(self::ARRAY_COLLECTION, $type, true) => '`new \Doctrine\Common\Collections\ArrayCollection([...])`',
             default => sprintf('une instance de `\%s` (voir son constructeur dans le contexte)', $type),
         };

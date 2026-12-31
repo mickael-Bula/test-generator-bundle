@@ -5,13 +5,14 @@ declare(strict_types=1);
 namespace Mika\TestGeneratorBundle\Interceptor;
 
 use Mika\TestGeneratorBundle\Extractor\MethodSource;
+use Mika\TestGeneratorBundle\Interceptor\Support\CallArgumentLocator;
 use Mika\TestGeneratorBundle\Interceptor\Support\PhpUnitFailureLocator;
 use Mika\TestGeneratorBundle\Interceptor\Support\SutPropertyFinder;
+use Mika\TestGeneratorBundle\Interceptor\Support\SutReceiver;
+use Mika\TestGeneratorBundle\Reflection\ResolvedAst;
 use Mika\TestGeneratorBundle\Reflection\ReturnedStateAnalyzer;
-use PhpParser\Error;
 use PhpParser\Node;
 use PhpParser\NodeFinder;
-use PhpParser\NodeTraverser;
 use PhpParser\NodeVisitor\NameResolver;
 use PhpParser\Parser;
 use PhpParser\PrettyPrinter\Standard;
@@ -38,7 +39,7 @@ final readonly class RiskyTestAssertionInterceptor implements ErrorInterceptorIn
     /**
      * @throws \ReflectionException|InvalidArgumentException
      */
-    public function intercept(string $errorOutput): ?string
+    public function intercept(string $errorOutput): string
     {
         preg_match_all(self::NO_ASSERTION, $errorOutput, $m);
 
@@ -61,6 +62,9 @@ final readonly class RiskyTestAssertionInterceptor implements ErrorInterceptorIn
     }
 
     /**
+     * @param array<Node> $stmts statements déjà passés par NameResolver
+     * @param \ReflectionClass<object>|null $sut
+     *
      * @throws \ReflectionException
      */
     private function advice(string $test, array $stmts, ?\ReflectionClass $sut, ?string $property): string
@@ -73,25 +77,12 @@ final readonly class RiskyTestAssertionInterceptor implements ErrorInterceptorIn
         }
         $body = $method->stmts ?? [];
 
-        $sutVars = []; // variables locales créées avec `new SUT`
-        foreach ($finder->findInstanceOf($body, Node\Expr\Assign::class) as $assign) {
-            if ($assign->var instanceof Node\Expr\Variable && \is_string($assign->var->name)
-                && $assign->expr instanceof Node\Expr\New_ && $assign->expr->class instanceof Node\Name
-                && $assign->expr->class->toString() === $sut->getName()) {
-                $sutVars[$assign->var->name] = true;
-            }
-        }
+        $receiver = SutReceiver::in($body, $sut->getName(), $property);
 
         $md = '';
         foreach ($finder->findInstanceOf($body, Node\Expr\MethodCall::class) as $call) {
             $name = $call->name instanceof Node\Identifier ? $call->name->toString() : '';
-            $receiver = $call->var;
-            $onSut = ($receiver instanceof Node\Expr\PropertyFetch && null !== $property
-                    && $receiver->var instanceof Node\Expr\Variable && 'this' === $receiver->var->name
-                    && $receiver->name instanceof Node\Identifier && $receiver->name->toString() === $property)
-                || ($receiver instanceof Node\Expr\Variable && \is_string($receiver->name) && isset($sutVars[$receiver->name]));
-
-            if ($onSut && $sut->hasMethod($name) && $sut->getMethod($name)->isPublic()) {
+            if ($receiver->is($call->var) && $sut->hasMethod($name) && $sut->getMethod($name)->isPublic()) {
                 $md .= $this->describeCall($call, $sut->getMethod($name), $body);
             }
         }
@@ -100,6 +91,8 @@ final readonly class RiskyTestAssertionInterceptor implements ErrorInterceptorIn
     }
 
     /**
+     * @param array<Node\Stmt> $body
+     *
      * @throws \ReflectionException
      */
     private function describeCall(Node\Expr\MethodCall $call, \ReflectionMethod $m, array $body): string
@@ -166,19 +159,7 @@ final readonly class RiskyTestAssertionInterceptor implements ErrorInterceptorIn
      */
     private function arguments(Node\Expr\MethodCall $call, \ReflectionMethod $method, Standard $printer): array
     {
-        $params = $method->getParameters();
-        $map = [];
-        foreach ($call->args as $i => $arg) {
-            if (!$arg instanceof Node\Arg || $arg->unpack) {
-                return [];
-            }
-            $name = $arg->name?->toString() ?? (($params[$i] ?? null)?->getName());
-            if (null !== $name) {
-                $map[$name] = $printer->prettyPrintExpr($arg->value);
-            }
-        }
-
-        return $map;
+        return array_map($printer->prettyPrintExpr(...), CallArgumentLocator::byParameter($call, $method));
     }
 
     /**
@@ -214,18 +195,15 @@ final readonly class RiskyTestAssertionInterceptor implements ErrorInterceptorIn
             );
     }
 
+    /**
+     * @return array<Node> statements passés par NameResolver
+     */
     private function parse(?string $file): array
     {
         if (null === $file || !is_file($file)) {
             return [];
         }
-        try {
-            $traverser = new NodeTraverser();
-            $traverser->addVisitor(new NameResolver());
 
-            return $traverser->traverse($this->parser->parse((string) file_get_contents($file)) ?? []);
-        } catch (Error) {
-            return [];
-        }
+        return ResolvedAst::parse($this->parser, (string) file_get_contents($file)) ?? [];
     }
 }

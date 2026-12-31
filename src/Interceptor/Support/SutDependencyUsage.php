@@ -19,6 +19,8 @@ final readonly class SutDependencyUsage
      * Méthodes publiques du SUT qui appellent $dependencyClass::$method(), directement ou via `$this->autre()`.
      * Suppose une dépendance reçue par le constructeur et portée par une propriété de même nom (promotion).
      *
+     * @param \ReflectionClass<object> $sut
+     *
      * @return list<string>
      * @throws \ReflectionException
      */

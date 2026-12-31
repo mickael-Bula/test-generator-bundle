@@ -157,7 +157,7 @@ final class FunctionalTestGenerator
                 $method,
                 $resolved->target?->selector,
                 $resolved->target?->container,
-                $resolved->target?->fragile ?? false,
+                null !== $resolved->target && $resolved->target->fragile,
             );
         }
 

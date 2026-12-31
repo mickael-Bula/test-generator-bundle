@@ -4,12 +4,12 @@ declare(strict_types=1);
 
 namespace Mika\TestGeneratorBundle\Interceptor\Support;
 
+use Mika\TestGeneratorBundle\Reflection\ResolvedAst;
 use Mika\TestGeneratorBundle\Resolver\CoveredClassReader;
 use PhpParser\Error;
 use PhpParser\Node;
 use PhpParser\NodeFinder;
 use PhpParser\NodeTraverser;
-use PhpParser\NodeVisitor\NameResolver;
 use PhpParser\NodeVisitor\ParentConnectingVisitor;
 use PhpParser\Parser;
 
@@ -44,14 +44,10 @@ final readonly class MockCountAnalyzer
         if ([] === $problems) {
             return [];
         }
-        try {
-            $stmts = $this->parser->parse($testCode) ?? [];
-        } catch (Error) {
+        $stmts = ResolvedAst::parse($this->parser, $testCode);
+        if (null === $stmts) {
             return [];
         }
-        $traverser = new NodeTraverser();
-        $traverser->addVisitor(new NameResolver());
-        $stmts = $traverser->traverse($stmts);
 
         $sutClass = $this->coveredClass->read($testCode);
         $sut = null !== $sutClass && class_exists($sutClass) ? new \ReflectionClass($sutClass) : null;
@@ -94,6 +90,9 @@ final readonly class MockCountAnalyzer
     }
 
     /**
+     * @param array{kind: string, test: string, method: string, observed: ?int} $p
+     * @param \ReflectionClass<object>|null $sut
+     *
      * @throws \ReflectionException
      */
     private function finding(array $p, Node\Stmt\ClassMethod $test, ?\ReflectionClass $sut, ?string $property): MockCountFinding
@@ -101,23 +100,14 @@ final readonly class MockCountAnalyzer
         $finder = new NodeFinder();
         $body = $test->stmts ?? [];
 
-        // Variables locales : valeurs affectées, et celles créées avec `new SUT`
+        // Variables locales : valeurs affectées
         $assigns = [];
-        $sutVars = [];
         foreach ($finder->findInstanceOf($body, Node\Expr\Assign::class) as $assign) {
-            if (!$assign->var instanceof Node\Expr\Variable || !\is_string($assign->var->name)) {
-                continue;
-            }
-            $assigns[$assign->var->name][] = $assign->expr;
-            if (null !== $sut && $assign->expr instanceof Node\Expr\New_ && $assign->expr->class instanceof Node\Name
-                && $assign->expr->class->toString() === $sut->getName()) {
-                $sutVars[$assign->var->name] = true;
+            if ($assign->var instanceof Node\Expr\Variable && \is_string($assign->var->name)) {
+                $assigns[$assign->var->name][] = $assign->expr;
             }
         }
-        $isSut = static fn (Node\Expr $r): bool => ($r instanceof Node\Expr\PropertyFetch && null !== $property
-                && $r->var instanceof Node\Expr\Variable && 'this' === $r->var->name
-                && $r->name instanceof Node\Identifier && $r->name->toString() === $property)
-            || ($r instanceof Node\Expr\Variable && \is_string($r->name) && isset($sutVars[$r->name]));
+        $receiver = SutReceiver::in($body, $sut?->getName(), $property);
 
         // L'attente du mock sur cette méthode (instruction de premier niveau), si elle est unique
         $expectations = [];
@@ -134,10 +124,10 @@ final readonly class MockCountAnalyzer
         foreach ($body as $i => $statement) {
             foreach ($finder->findInstanceOf($statement, Node\Expr\MethodCall::class) as $call) {
                 $name = $call->name instanceof Node\Identifier ? $call->name->toString() : '';
-                if ($isSut($call->var) || \in_array(strtolower($name), ['invoke', 'invokeargs'], true)) {
+                if ($receiver->is($call->var) || \in_array(strtolower($name), ['invoke', 'invokeargs'], true)) {
                     $actionIndex ??= $i;
                 }
-                if ($isSut($call->var) && null !== $sut && $sut->hasMethod($name)
+                if ($receiver->is($call->var) && null !== $sut && $sut->hasMethod($name)
                     && $sut->getMethod($name)->isPublic() && !$sut->getMethod($name)->isStatic()) {
                     $calls[] = $call;
                 }
@@ -176,7 +166,7 @@ final readonly class MockCountAnalyzer
             if (null !== $neverCalled) {
                 $why = $neverCalled;
             } else {
-                [$derived, $why] = $this->derive($entry, $p['method'], $this->argsOf($calls[0], $entry), $assigns);
+                [$derived, $why] = $this->derive($entry, $p['method'], CallArgumentLocator::byParameter($calls[0], $entry), $assigns);
             }
         } elseif (null !== $sut) {
             $why = 'zéro ou plusieurs appels du SUT dans le test';
@@ -234,6 +224,8 @@ final readonly class MockCountAnalyzer
     /**
      * Toutes les variables de l'instruction sont-elles déjà affectées avant le point d'insertion ?
      * Les paramètres et les variables locales des closures n'existent pas dans la méthode de test : on les ignore.
+     *
+     * @param array<Node\Stmt> $before instructions placées avant le point d'insertion
      */
     public function movable(Node\Stmt $expectation, array $before): bool
     {
@@ -250,6 +242,9 @@ final readonly class MockCountAnalyzer
         $local = [];
         $closures = $finder->find($expectation, static fn (Node $n): bool => $n instanceof Node\Expr\Closure || $n instanceof Node\Expr\ArrowFunction);
         foreach ($closures as $closure) {
+            if (!$closure instanceof Node\Expr\Closure && !$closure instanceof Node\Expr\ArrowFunction) {
+                continue;
+            }
             foreach ($closure->params as $param) {
                 if ($param->var instanceof Node\Expr\Variable && \is_string($param->var->name)) {
                     $local[$param->var->name] = true;
@@ -280,26 +275,6 @@ final readonly class MockCountAnalyzer
     }
 
     /**
-     * @return array<string, Node\Expr> nom du paramètre => expression passée dans l'appel du test
-     */
-    private function argsOf(Node\Expr\MethodCall $call, \ReflectionMethod $entry): array
-    {
-        $params = $entry->getParameters();
-        $map = [];
-        foreach ($call->args as $i => $arg) {
-            if (!$arg instanceof Node\Arg || $arg->unpack) {
-                return [];
-            }
-            $name = $arg->name?->toString() ?? (isset($params[$i]) ? $params[$i]->getName() : null);
-            if (null !== $name) {
-                $map[$name] = $arg->value;
-            }
-        }
-
-        return $map;
-    }
-
-    /**
      * Le test appelle-t-il lui-même la méthode du mock (hors chaîne `->method('nom')`) ?
      *
      * @param list<Node\Stmt> $body
@@ -313,6 +288,8 @@ final readonly class MockCountAnalyzer
     /**
      * Preuve statique qu'aucune exécution de $entry n'appelle $dependencyMethod : on parcourt les méthodes de la classe
      * atteintes par `$this->m()`, `self::m()` et `static::m()`. Toute situation où la preuve n'est pas sûre donne null.
+     *
+     * @param \ReflectionClass<object> $sut
      */
     private function neverCalledFrom(\ReflectionClass $sut, \ReflectionMethod $entry, string $dependencyMethod): ?string
     {
@@ -375,7 +352,7 @@ final readonly class MockCountAnalyzer
      */
     private function plainConstructor(?Node\Stmt\ClassMethod $constructor): bool
     {
-        foreach ($constructor?->stmts ?? [] as $statement) {
+        foreach (null === $constructor ? [] : ($constructor->stmts ?? []) as $statement) {
             if (!$statement instanceof Node\Stmt\Expression || !$statement->expr instanceof Node\Expr\Assign
                 || !$statement->expr->var instanceof Node\Expr\PropertyFetch
                 || !$statement->expr->var->var instanceof Node\Expr\Variable || 'this' !== $statement->expr->var->var->name
@@ -388,6 +365,8 @@ final readonly class MockCountAnalyzer
     }
 
     /**
+     * @param \ReflectionClass<object> $sut
+     *
      * @return list<string>|null méthodes de la classe appelées par $method (en minuscules) ;
      *                           null si elle peut atteindre la dépendance ou si l'analyse n'est pas sûre
      */
@@ -446,6 +425,8 @@ final readonly class MockCountAnalyzer
 
     /**
      * Seuls les scalaires déclarés (int, float, string, bool) ne peuvent pas contenir le mock.
+     *
+     * @param \ReflectionClass<object> $sut
      */
     private function mayHoldObject(\ReflectionClass $sut, string $property): bool
     {
@@ -651,6 +632,10 @@ final readonly class MockCountAnalyzer
         return max(0, $cond->right->value - $init->expr->value + ($inclusive ? 1 : 0));
     }
 
+    /**
+     * @param array<string, Node\Expr>       $args
+     * @param array<string, list<Node\Expr>> $assigns
+     */
     private function foreachIterations(Node\Stmt\Foreach_ $foreach, Node\Stmt\ClassMethod $method, array $args, array $assigns): ?int
     {
         if (!$foreach->expr instanceof Node\Expr\Variable || !\is_string($foreach->expr->name)) {
@@ -667,6 +652,8 @@ final readonly class MockCountAnalyzer
 
     /**
      * Éléments d'un tableau littéral, ou d'un `new Collection([...])`, éventuellement via une variable affectée une seule fois.
+     *
+     * @param array<string, list<Node\Expr>> $assigns
      */
     private function countItems(Node\Expr $expr, array $assigns, int $depth = 0): ?int
     {
@@ -683,7 +670,7 @@ final readonly class MockCountAnalyzer
         }
         if ($expr instanceof Node\Expr\Array_) {
             foreach ($expr->items as $item) {
-                if (null === $item || $item->unpack) {
+                if ($item->unpack) {
                     return null;
                 }
             }

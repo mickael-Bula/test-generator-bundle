@@ -100,9 +100,8 @@ test-generator-bundle/
 │   │   ├── TestPromptBuilderInterface.php
 |   │   └── UnitTestPromptBuilder.php
 │   ├── RepoMap/
-│   │   ├── CacheRepoMapBuilder.php
-│   │   ├── RepoMapBuilder.php
-|   │   └── RepoMapVisitor.php
+│   │   ├── EdgeCollector.php
+│   │   └── RepoMap.php
 │   ├── Resolver/
 │   │   ├── ClassResolver.php
 │   │   ├── SkillResolver.php

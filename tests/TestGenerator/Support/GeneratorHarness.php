@@ -6,15 +6,16 @@ namespace Mika\TestGeneratorBundle\Tests\TestGenerator\Support;
 
 use Mika\TestGeneratorBundle\Interceptor\Support\PreFixerChain;
 use Mika\TestGeneratorBundle\Llm\LlmClientFactory;
-use Mika\TestGeneratorBundle\PromptBuilder\PhpUnitFixerPromptBuilderV2;
+use Mika\TestGeneratorBundle\PromptBuilder\PhpUnitFixerPromptBuilder;
 use Mika\TestGeneratorBundle\PromptBuilder\PhpUnitMethodFixerPromptBuilder;
+use Mika\TestGeneratorBundle\PromptBuilder\TestPromptBuilderInterface;
 use Mika\TestGeneratorBundle\Quality\CommentPolicy;
 use Mika\TestGeneratorBundle\Quality\MethodPatcher;
 use Mika\TestGeneratorBundle\Quality\TestQualityAnalyzer;
 use Mika\TestGeneratorBundle\Quality\TestQualityGate;
 use Mika\TestGeneratorBundle\Registry\ErrorInterceptorRegistry;
 use Mika\TestGeneratorBundle\Resolver\CoveredClassReader;
-use Mika\TestGeneratorBundle\Service\TestGeneratorV2;
+use Mika\TestGeneratorBundle\Service\TestGenerator;
 use Mika\TestGeneratorBundle\Service\TestSnapshotStore;
 use Mika\TestGeneratorBundle\Validator\PhpSyntaxValidator;
 use PhpParser\ParserFactory;
@@ -22,7 +23,7 @@ use Random\RandomException;
 use Symfony\Component\Filesystem\Filesystem;
 
 /**
- * Monte un vrai TestGeneratorV2 avec un faux LLM, un faux PHPUnit et un faux PHPStan, dans un dossier temporaire.
+ * Monte un vrai TestGenerator avec un faux LLM, un faux PHPUnit et un faux PHPStan, dans un dossier temporaire.
  */
 final readonly class GeneratorHarness
 {
@@ -32,13 +33,14 @@ final readonly class GeneratorHarness
     public MarkerPhpStanRunner $stan;
     public MethodPatcher $patcher;
     public TestQualityGate $qualityGate;
-    public TestGeneratorV2 $generator;
+    public TestGenerator $generator;
 
     /**
      * @param list<string|callable> $responses réponses du LLM, dans l'ordre des appels
+     * @param list<TestPromptBuilderInterface> $promptBuilders constructeurs ajoutés à ceux du fixer
      * @throws RandomException
      */
-    public function __construct(array $responses)
+    public function __construct(array $responses, array $promptBuilders = [])
     {
         $this->dir = sys_get_temp_dir() . '/mika_generator_' . bin2hex(random_bytes(4));
         (new Filesystem())->mkdir([$this->dir . '/snapshots', $this->dir . '/tmp', $this->dir . '/failed_tests']);
@@ -57,7 +59,7 @@ final readonly class GeneratorHarness
             new CommentPolicy($parser),
         ));
 
-        $this->generator = new TestGeneratorV2(
+        $this->generator = new TestGenerator(
             llmFactory: new LlmClientFactory([$this->client], ScriptedLlmClient::PROVIDER, 'scripted-model'),
             testRunner: $this->runner,
             syntaxValidator: new PhpSyntaxValidator($parser),
@@ -68,7 +70,8 @@ final readonly class GeneratorHarness
             patcher: $this->patcher,
             promptBuilders: [
                 new PhpUnitMethodFixerPromptBuilder($registry, $this->patcher),
-                new PhpUnitFixerPromptBuilderV2($registry),
+                new PhpUnitFixerPromptBuilder($registry),
+                ...$promptBuilders,
             ],
             tmpDir: $this->dir . '/tmp',
             failedTestsDir: $this->dir . '/failed_tests',

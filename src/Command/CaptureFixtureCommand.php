@@ -8,7 +8,7 @@ use Mika\TestGeneratorBundle\Interceptor\Support\PreFixerChain;
 use Mika\TestGeneratorBundle\Quality\TestQualityGate;
 use Mika\TestGeneratorBundle\Registry\ErrorInterceptorRegistry;
 use Mika\TestGeneratorBundle\Resolver\CoveredClassReader;
-use Mika\TestGeneratorBundle\Service\TestGeneratorV2;
+use Mika\TestGeneratorBundle\Service\TestGenerator;
 use Mika\TestGeneratorBundle\Service\TestSnapshotStore;
 use SebastianBergmann\Diff\Differ;
 use SebastianBergmann\Diff\Output\UnifiedDiffOutputBuilder;
@@ -38,7 +38,7 @@ final class CaptureFixtureCommand extends Command
         private readonly PreFixerChain $preFixers,
         private readonly ErrorInterceptorRegistry $interceptors,
         private readonly TestSnapshotStore $snapshots,
-        private readonly TestGeneratorV2 $generator,
+        private readonly TestGenerator $generator,
         private readonly CoveredClassReader $coveredClass,
         private readonly TestQualityGate $qualityGate,
     ) {
@@ -185,7 +185,7 @@ final class CaptureFixtureCommand extends Command
     {
         $report = str_replace(self::PLACEHOLDER, $this->projectDir, $rawReport);
 
-        // Rapport fidèle au pipeline : TestGeneratorV2 ajoute la section « qualité » à la sortie PHPUnit
+        // Rapport fidèle au pipeline : TestGenerator ajoute la section « qualité » à la sortie PHPUnit
         $quality = $this->qualityGate->report($code);
         if (null !== $quality && !str_contains($report, 'ERREUR DE QUALITÉ')) {
             $report .= "\n\n" . $quality;

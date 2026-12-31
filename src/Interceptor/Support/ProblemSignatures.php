@@ -39,7 +39,12 @@ final class ProblemSignatures
         return 1 === preg_match('/^(?:Tests: \d+|OK\b)/m', self::clean($output));
     }
 
-    /** @return array{disappeared: list<string>, appeared: list<string>, regressed: list<string>} */
+    /**
+     * @param array<string, true> $before signatures avant la correction
+     * @param array<string, true> $after  signatures après la correction
+     *
+     * @return array{disappeared: list<string>, appeared: list<string>, regressed: list<string>}
+     */
     public static function compare(array $before, array $after): array
     {
         $known = [];
@@ -65,6 +70,9 @@ final class ProblemSignatures
     /**
      * Progrès : un problème a disparu, ou le même problème survient plus loin (plus d'assertions exécutées).
      * Jamais de régression.
+     *
+     * @param array<string, true> $before signatures avant la correction
+     * @param array<string, true> $after  signatures après la correction
      */
     public static function improves(array $before, array $after, ?int $assertionsBefore = null, ?int $assertionsAfter = null): bool
     {

@@ -4,11 +4,9 @@ declare(strict_types=1);
 
 namespace Mika\TestGeneratorBundle\Interceptor\Support;
 
-use PhpParser\Error;
+use Mika\TestGeneratorBundle\Reflection\ResolvedAst;
 use PhpParser\Node;
 use PhpParser\NodeFinder;
-use PhpParser\NodeTraverser;
-use PhpParser\NodeVisitor\NameResolver;
 use PhpParser\Parser;
 use Symfony\Component\DependencyInjection\Attribute\AsTaggedItem;
 
@@ -37,14 +35,10 @@ final readonly class UndefinedVariableArgumentPreFixer implements TestPreFixerIn
             return null;
         }
 
-        try {
-            $stmts = $this->parser->parse($testCode) ?? [];
-        } catch (Error) {
+        $stmts = ResolvedAst::parse($this->parser, $testCode);
+        if (null === $stmts) {
             return null;
         }
-        $traverser = new NodeTraverser();
-        $traverser->addVisitor(new NameResolver());
-        $stmts = $traverser->traverse($stmts);
 
         $finder = new NodeFinder();
         $inserts = []; // position => texte
@@ -123,7 +117,7 @@ final readonly class UndefinedVariableArgumentPreFixer implements TestPreFixerIn
                 foreach ($n->vars as $staticVar) {
                     $collect($staticVar->var);
                 }
-            } else {
+            } elseif ($n instanceof Node\Expr\Assign || $n instanceof Node\Expr\AssignRef || $n instanceof Node\Expr\AssignOp) {
                 $collect($n->var);
             }
         }

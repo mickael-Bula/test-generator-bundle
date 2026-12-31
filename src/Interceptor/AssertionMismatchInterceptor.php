@@ -73,6 +73,11 @@ final readonly class AssertionMismatchInterceptor implements ErrorInterceptorInt
         return $found;
     }
 
+    /**
+     * @param array{kind: string, test: string, line: int, actual: string, expected: string} $f
+     * @param array<Node> $stmts
+     * @param \ReflectionClass<object>|null $sut
+     */
     private function describe(array $f, array $stmts, ?\ReflectionClass $sut): string
     {
         $finder = new NodeFinder();
@@ -80,7 +85,7 @@ final readonly class AssertionMismatchInterceptor implements ErrorInterceptorInt
 
         /** @var Node\Stmt\ClassMethod|null $method */
         $method = $finder->findFirst($stmts, static fn (Node $n): bool => $n instanceof Node\Stmt\ClassMethod && $n->name->toString() === $f['test']);
-        $body = $method?->stmts ?? [];
+        $body = null === $method ? [] : ($method->stmts ?? []);
 
         /** @var Node\Stmt\Expression|null $assertion */
         $assertion = $finder->findFirst($body, static fn (Node $n): bool => $n instanceof Node\Stmt\Expression
@@ -116,6 +121,9 @@ final readonly class AssertionMismatchInterceptor implements ErrorInterceptorInt
         return $md . $this->sutCode($body, $assertion, $sut) . "\n";
     }
 
+    /**
+     * @param array<string, string> $inputs valeur flottante => littéral
+     */
     private function diagnosis(string $expected, ?Node\Expr $node, array $inputs): string
     {
         $literal = $node instanceof Node\Scalar\Int_ || $node instanceof Node\Scalar\Float_
@@ -135,6 +143,8 @@ final readonly class AssertionMismatchInterceptor implements ErrorInterceptorInt
     }
 
     /**
+     * @param array<Node\Stmt> $body
+     *
      * @return array<string, string> valeur flottante => littéral, hors de TOUTES les assertions
      */
     private function inputs(array $body, Standard $printer): array
@@ -170,7 +180,9 @@ final readonly class AssertionMismatchInterceptor implements ErrorInterceptorInt
     /**
      * Code réel des méthodes publiques du SUT qui sont appelées par le test avant l'assertion.
      *
+     * @param array<Node\Stmt> $body
      * @param Node\Stmt\Expression|null $assertion
+     * @param \ReflectionClass<object>|null $sut
      */
     private function sutCode(array $body, ?Node $assertion, ?\ReflectionClass $sut): string
     {
@@ -258,6 +270,9 @@ final readonly class AssertionMismatchInterceptor implements ErrorInterceptorInt
         return array_values(array_unique($helpers));
     }
 
+    /**
+     * @param list<array{kind: string, test: string, line: int, actual: string, expected: string}> $failures
+     */
     private function procedure(array $failures): string
     {
         $kinds = array_unique(array_column($failures, 'kind'));
@@ -277,6 +292,9 @@ final readonly class AssertionMismatchInterceptor implements ErrorInterceptorInt
         return $md;
     }
 
+    /**
+     * @return array<Node>
+     */
     private function parse(?string $file): array
     {
         if (null === $file || !is_file($file)) {

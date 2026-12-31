@@ -33,24 +33,30 @@ final class ArgumentOriginResolver
             return null;
         }
 
-        $stmts = $this->parser->parse((string) file_get_contents($path));
+        $stmts = $this->parser->parse((string) file_get_contents($path)) ?? [];
         $finder = new NodeFinder();
         $covers = fn(Node $node): bool => $node->getStartLine() <= $error->line && $error->line <= $node->getEndLine();
 
         $method = $finder->findFirst($stmts, fn(Node $node) =>
             $node instanceof Node\Stmt\ClassMethod && $covers($node));
+        if (!$method instanceof Node\Stmt\ClassMethod) {
+            return null;
+        }
 
-        $call = $finder->findFirst($method?->stmts ?? [], fn(Node $node) =>
+        $call = $finder->findFirst($method->stmts ?? [], fn(Node $node) =>
             ($node instanceof Node\Expr\MethodCall || $node instanceof Node\Expr\StaticCall)
             && $node->name instanceof Node\Identifier
             && $node->name->toString() === $error->targetMethod
             && $covers($node));
 
-        if (!$call) {
+        if (!$call instanceof Node\Expr\MethodCall && !$call instanceof Node\Expr\StaticCall) {
             return null;
         }
 
         foreach ($call->args as $i => $a) {
+            if (!$a instanceof Node\Arg) {
+                continue; // `f(...)` : aucun argument passé
+            }
             $named = $a->name?->toString() === $error->param;
             $positional = $a->name === null && $i === $error->position - 1;
             if ($named || $positional) {

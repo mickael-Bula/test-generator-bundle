@@ -20,6 +20,7 @@ readonly class ClassResolver
      * pour retourner le FQCN exact et le chemin absolu du fichier.
      *
      * @throws \InvalidArgumentException Si la classe ne peut pas être résolue ou en cas d'ambigüité
+     * @throws \RuntimeException         Si un dossier de src/ est illisible (levée par le Finder)
      */
     public function resolve(string $input): ResolvedClass
     {

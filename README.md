@@ -169,10 +169,10 @@ Lors du lancement de `llm:generate:test` :
 
 ## Fonctionnalités clés
 
-- **Repo-Map (AST) & Cache :**
-  Le bundle analyse la structure du projet `src/` (namespaces, signatures, interfaces)
-  et la fournit en contexte au LLM pour éviter toute hallucination de types ou de dépendances.
-  Cette cartographie est mise en cache automatiquement et invalidée lors de modifications du code source.
+- **Contexte ciblé & Repo-Map (AST) :**
+  Le LLM reçoit le code de la classe testée et les signatures de ses dépendances,
+  pour éviter toute hallucination de types ou de méthodes.
+  Une cartographie de `src/`, mise en cache, sert ensuite à retrouver les classes liées à une erreur.
 - **Système de Skills dynamiques :**
   Détection automatique du type de classe à tester (ex : `Command` Symfony, manipulation de fichiers)
   afin d'injecter uniquement les directives de test appropriées
@@ -184,12 +184,12 @@ Lors du lancement de `llm:generate:test` :
 
 > *Dans le cas où le LLM échouerait à réaliser un test validé par PHPUnit et PHPStan, 
 > le fichier généré et son rapport d'erreur PHPUnit restent conservés sous :*
-> - `var/failed_tests/<Y-m-d_H-i-s>_<className>FailedTest.php`
-> - `var/failed_tests/<Y-m-d_H-i-s>_<className>FailedTest.log`
+> - `var/failed_tests/<Y-m-d_H-i-s>_<className>_FailedTest.php`
+> - `var/failed_tests/<Y-m-d_H-i-s>_<className>_FailedTest.log`
 >
 > *Exemple pour un test en échec sur la classe `VatCalculator` :*
-> - *classe de tests :* `var/failed_tests/2024-01-01_12-34-56_VatCalculatorFailedTest.php`
-> - *rapport d'erreur PHPUnit :* `var/failed_tests/2024-01-01_12-34-56_VatCalculatorFailedTest.log`.
+> - *classe de tests :* `var/failed_tests/2024-01-01_12-34-56_VatCalculator_FailedTest.php`
+> - *rapport d'erreur PHPUnit :* `var/failed_tests/2024-01-01_12-34-56_VatCalculator_FailedTest.log`.
 
 ---
 

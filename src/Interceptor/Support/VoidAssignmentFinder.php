@@ -66,6 +66,8 @@ final class VoidAssignmentFinder
 
     /**
      * Cas possibles : 'fluent' (retourne l'objet), 'void' (retourne null), ou null (inconnu ou autre type : on ne touche pas).
+     *
+     * @param \ReflectionClass<object> $class
      */
     private function state(\ReflectionClass $class, Node\Expr\MethodCall $call): ?string
     {

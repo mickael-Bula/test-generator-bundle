@@ -105,7 +105,6 @@ final class ScenarioExecutor
                         StepAction::Select => $browser->selectOption($target, (string) $optionValue),
                         StepAction::Check => $browser->setChecked($target, true),
                         StepAction::Uncheck => $browser->setChecked($target, false),
-                        StepAction::Visit => throw new \LogicException('Les navigations sont traitées avant la résolution.'),
                     };
                 } catch (\Throwable $e) {
                     return ProbeResult::failed($resolved, sprintf('Étape %d (« %s ») : %s', $step->index, $step->raw, $e->getMessage()));
@@ -268,6 +267,9 @@ final class ScenarioExecutor
         }
     }
 
+    /**
+     * @param list<ResolvedStep> $resolved
+     */
     private function unmet(array $resolved, Expectation $expectation, string $observed): ProbeResult
     {
         return ProbeResult::failed($resolved, sprintf('Attente %d (« %s ») non constatée : %s.', $expectation->index, $expectation->raw, $observed));

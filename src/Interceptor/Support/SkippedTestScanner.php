@@ -14,6 +14,8 @@ final readonly class SkippedTestScanner
     public function __construct(private Parser $parser) {}
 
     /**
+     * @param \ReflectionClass<object> $sut
+     *
      * @return list<array{test: Node\Stmt\ClassMethod, statement: Node\Stmt\Expression, target: \ReflectionMethod}>
      */
     public function scan(string $code, \ReflectionClass $sut): array
@@ -49,6 +51,8 @@ final readonly class SkippedTestScanner
 
     /**
      * La méthode du SUT qui est citée dans la raison (« Méthode processSingleDay est privée »), ou null.
+     *
+     * @param \ReflectionClass<object> $sut
      */
     private function targetOf(string $reason, \ReflectionClass $sut): ?\ReflectionMethod
     {

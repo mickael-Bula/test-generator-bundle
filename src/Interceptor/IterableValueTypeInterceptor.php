@@ -26,7 +26,7 @@ final readonly class IterableValueTypeInterceptor implements ErrorInterceptorInt
     /**
      * @throws \ReflectionException
      */
-    public function intercept(string $errorOutput): ?string
+    public function intercept(string $errorOutput): string
     {
         preg_match_all(self::PATTERN, $errorOutput, $errors, PREG_SET_ORDER);
         $sut = $this->locator->locate($errorOutput)->sut;

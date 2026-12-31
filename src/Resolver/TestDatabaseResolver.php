@@ -185,6 +185,9 @@ readonly class TestDatabaseResolver
         return $params['dbname'] ?? '';
     }
 
+    /**
+     * @param array<string, mixed> $params paramètres de connexion Doctrine
+     */
     private function checkDbExists(Connection $connection, array $params, string $platform, string $targetDbName): bool
     {
         if (empty($targetDbName)) {
@@ -237,7 +240,7 @@ readonly class TestDatabaseResolver
     }
 
     /**
-     * @return array{'success' => int, 'message' => string}
+     * @return array{success: int, message: string}
      */
     public function checkDatabaseNamesAreDifferent(DatabaseInfosDto $devDbInfos, DatabaseInfosDto $testDbInfos): array
     {
@@ -264,15 +267,16 @@ readonly class TestDatabaseResolver
     /**
      * @param string $strategy
      * @param string $projectDir
-     * @param array $processEnv de l'environnement nettoyé
+     * @param array<string, string|false> $processEnv variables de l'environnement nettoyé (false retire la variable)
      * @return Process
      */
     public function handleDoctrineCommands(string $strategy, string $projectDir, array $processEnv): Process
     {
-        match ($strategy) {
-            'database:create' => $command = ['php', 'bin/console', 'doctrine:database:create', '--env=test', '--if-not-exists'],
-            'migrations:migrate' => $command = ['php', 'bin/console', 'doctrine:migrations:migrate', '--env=test', '--no-interaction'],
-            'schema:create' => $command = ['php', 'bin/console', 'doctrine:schema:create', '--env=test'],
+        $command = match ($strategy) {
+            'database:create' => ['php', 'bin/console', 'doctrine:database:create', '--env=test', '--if-not-exists'],
+            'migrations:migrate' => ['php', 'bin/console', 'doctrine:migrations:migrate', '--env=test', '--no-interaction'],
+            'schema:create' => ['php', 'bin/console', 'doctrine:schema:create', '--env=test'],
+            default => throw new \InvalidArgumentException(sprintf('Commande Doctrine inconnue : "%s" (attendu : database:create, migrations:migrate ou schema:create).', $strategy)),
         };
 
         $doctrineProcess = new Process(
@@ -370,6 +374,8 @@ readonly class TestDatabaseResolver
 
     /**
      * Exécute la synchronisation de la base de test en appliquant les migrations ou en créant le schéma si nécessaire.
+     *
+     * @param array<string, string|false> $processEnv
      */
     public function handleDoctrineSynchronisation(
         DatabaseInfosDto $testDbInfos,

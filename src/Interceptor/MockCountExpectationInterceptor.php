@@ -28,7 +28,7 @@ final readonly class MockCountExpectationInterceptor implements ErrorInterceptor
     /**
      * @throws InvalidArgumentException|\ReflectionException
      */
-    public function intercept(string $errorOutput): ?string
+    public function intercept(string $errorOutput): string
     {
         $file = $this->locator->locate($errorOutput)->testFile;
         $findings = null !== $file && is_file($file)

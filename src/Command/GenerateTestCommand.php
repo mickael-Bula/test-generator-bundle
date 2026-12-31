@@ -4,14 +4,16 @@ declare(strict_types=1);
 
 namespace Mika\TestGeneratorBundle\Command;
 
-use Mika\TestGeneratorBundle\Dto\TestTargetPath;
+use Mika\TestGeneratorBundle\Dto\GenerationResult;
 use Mika\TestGeneratorBundle\Enum\TestType;
 use Mika\TestGeneratorBundle\Exception\PhpStanNotFoundException;
-use Mika\TestGeneratorBundle\Exception\TestCorrectionException;
 use Mika\TestGeneratorBundle\Llm\LlmClientFactory;
 use Mika\TestGeneratorBundle\Manager\SpecManager;
+use Mika\TestGeneratorBundle\Reflection\SutCallGraph;
 use Mika\TestGeneratorBundle\Resolver\ClassResolver;
+use Mika\TestGeneratorBundle\Resolver\SkillResolver;
 use Mika\TestGeneratorBundle\Resolver\TestPathResolver;
+use Mika\TestGeneratorBundle\Service\TestFinalizer;
 use Mika\TestGeneratorBundle\Service\TestGenerator;
 use Mika\TestGeneratorBundle\Util\TimeFormater;
 use Symfony\Component\Console\Attribute\AsCommand;
@@ -32,6 +34,8 @@ use Symfony\Component\Process\Process;
 )]
 class GenerateTestCommand extends Command
 {
+    private const PHPUNIT_CONFIG_FILES = ['phpunit.xml', 'phpunit.xml.dist', 'phpunit.dist.xml'];
+
     private SymfonyStyle $io;
     private string $normalizedProjectDir;
 
@@ -43,8 +47,12 @@ class GenerateTestCommand extends Command
         private readonly TestPathResolver $pathResolver,
         private readonly SpecManager $specManager,
         private readonly DatabaseResolverCommand $databaseResolverCommand,
+        private readonly TestFinalizer $finalizer,
+        private readonly SutCallGraph $callGraph,
         private readonly TimeFormater $timeFormater,
-    ) {
+        private readonly SkillResolver $skillResolver,
+    )
+    {
         parent::__construct();
 
         $this->normalizedProjectDir = rtrim(str_replace('\\', '/', $this->projectDir), '/');
@@ -56,9 +64,7 @@ class GenerateTestCommand extends Command
             ->addArgument(
                 'class',
                 InputArgument::REQUIRED,
-                'Le nom de la classe à tester, '
-                . 'ou son chemin (ex: src/Service/CalculatorService.php) '
-                . 'ou encore son namespace (ex : \\App\\Service\\Calculator)'
+                'Le nom de la classe à tester, ou son chemin, ou son namespace.'
             )
             ->addOption(
                 'method',
@@ -70,13 +76,13 @@ class GenerateTestCommand extends Command
                 'model',
                 null,
                 InputOption::VALUE_OPTIONAL,
-                'Modèle LLM spécifique à utiliser (ex: qwen2.5-coder:14b ou un modèle OpenRouter)',
+                'Modèle LLM spécifique à utiliser',
             )
             ->addOption(
                 'spec',
                 's',
                 InputOption::VALUE_REQUIRED,
-                'Chemin vers un fichier de spécification (.md) spécifique. Si absent, le fichier par défaut sera lu ou créé.'
+                'Chemin vers un fichier de spécification (.md) spécifique.'
             )
             ->addOption(
                 'unit',
@@ -89,11 +95,18 @@ class GenerateTestCommand extends Command
                 'f',
                 InputOption::VALUE_NONE,
                 'Générer un test fonctionnel'
+            )
+            ->addOption(
+                'strict',
+                null,
+                InputOption::VALUE_NONE,
+                'Ne retire aucun test irréparable : la génération échoue si un test reste en échec',
             );
     }
 
     /**
-     * @throws \DateInvalidTimeZoneException|\Exception
+     * @throws ExceptionInterface
+     * @throws \Exception
      */
     protected function execute(InputInterface $input, OutputInterface $output): int
     {
@@ -106,9 +119,8 @@ class GenerateTestCommand extends Command
 
         $targetInput = $input->getArgument('class');
 
-        // 1. Vérification de la présence du binaire PHPUnit
+        // 1. Vérifications de base (PHPUnit & Config)
         $phpunitBinary = $this->projectDir . '/vendor/bin/phpunit';
-
         if (!file_exists($phpunitBinary) && !file_exists($phpunitBinary . '.bat')) {
             $this->io->error('PHPUnit n\'est pas installé sur le projet hôte.');
             $this->io->note('Exécutez : composer require --dev phpunit/phpunit');
@@ -116,53 +128,33 @@ class GenerateTestCommand extends Command
             return Command::FAILURE;
         }
 
-        // 2. Vérification de la config PHPUnit
-        $configFiles = ['phpunit.xml', 'phpunit.xml.dist', 'phpunit.dist.xml'];
-        $hasConfig = (bool) array_filter(
-            $configFiles,
-            fn ($file) => file_exists($this->projectDir . '/' . $file)
-        );
-
-        if (!$hasConfig) {
-            $lastFile = array_pop($configFiles);
-            $formattedList = implode(', ', $configFiles) . ' ou ' . $lastFile;
-
-            $this->io->error(
-                sprintf(
-                    'Aucun fichier de configuration PHPUnit (%s) n\'a été trouvé à la racine du projet.',
-                    $formattedList
-                )
-            );
+        $hasConfig = array_filter(self::PHPUNIT_CONFIG_FILES, fn (string $file): bool => file_exists($this->projectDir . '/' . $file));
+        if ([] === $hasConfig) {
+            $this->io->error(sprintf(
+                'Aucun fichier de configuration PHPUnit (%s) n\'a été trouvé à la racine du projet.',
+                implode(', ', self::PHPUNIT_CONFIG_FILES),
+            ));
 
             return Command::FAILURE;
         }
 
         try {
-            $isUnit = (bool) $input->getOption('unit');
-            $isFunctional = (bool) $input->getOption('functional');
+            $isUnit = (bool)$input->getOption('unit');
+            $isFunctional = (bool)$input->getOption('functional');
 
             if ($isUnit && $isFunctional) {
-                $this->io->error('Vous ne pouvez pas spécifier à la fois --unit (-u) et --functional (-f).');
-
+                $this->io->error('Vous ne pouvez pas spécifier à la fois --unit et --functional.');
                 return Command::FAILURE;
             }
 
             $testType = $isFunctional ? TestType::FUNCTIONAL : TestType::UNIT;
 
-            // Si le test est fonctionnel, on vérifie que la base de données est initialisée
             if ($testType === TestType::FUNCTIONAL) {
                 $this->io->section('Vérification de la base de données de test');
-                try {
-                    $dbInput = new ArrayInput([]);
-                    $exitCode = $this->databaseResolverCommand->run($dbInput, $output);
-
-                    if ($exitCode !== Command::SUCCESS) {
-                        $this->io->error(' La configuration de l\'environnement de test fonctionnel a échoué.');
-
-                        return Command::FAILURE;
-                    }
-                } catch (ExceptionInterface $e) {
-                    $this->io->error($e->getMessage());
+                $dbInput = new ArrayInput([]);
+                if ($this->databaseResolverCommand->run($dbInput, $output) !== Command::SUCCESS) {
+                    $this->io->error('La configuration de l\'environnement de test fonctionnel a échoué.');
+                    return Command::FAILURE;
                 }
             }
 
@@ -172,34 +164,55 @@ class GenerateTestCommand extends Command
 
             if (!file_exists($filePath)) {
                 $this->io->error(sprintf('Le fichier "%s" n\'existe pas.', $filePath));
-
                 return Command::FAILURE;
             }
 
             $classCode = file_get_contents($filePath);
             $this->io->note(sprintf('Classe ciblée : %s (%s)', $fqcn, $filePath));
-        } catch (\InvalidArgumentException|\RuntimeException $e) {
+
+            $skillsBytes = \strlen($this->skillResolver->resolveForClass($fqcn, $classCode));
+            $this->io->text(sprintf('Skills injectés au prompt : <info>%d octets</info>', $skillsBytes));
+
+            // Vérifie la visibilité de la méthode testée.
+            $methodOption = $input->getOption('method');
+            if (null !== $methodOption) {
+                $reflection = new \ReflectionClass($fqcn);
+                if ($reflection->hasMethod($methodOption) && !$reflection->getMethod($methodOption)->isPublic()) {
+                    $callers = $this->callGraph->publicCallersOf($reflection, $methodOption);
+                    $this->io->error(sprintf('« %s() » n\'est pas publique : elle ne se teste qu\'à travers les méthodes publiques qui l\'appellent.', $methodOption));
+                    $this->io->note([] !== $callers
+                        ? 'Méthodes publiques qui l\'atteignent : ' . implode(', ', $callers) . ' (relancez avec --method=<l\'une d\'elles>)'
+                        : 'Aucune méthode publique ne l\'atteint.');
+
+                    return Command::FAILURE;
+                }
+            }
+
+            // Test existant : la question est posée avant tout appel au LLM
+            $shortClassName = basename(str_replace('\\', '/', $fqcn));
+            $testTargetPath = $this->pathResolver->resolve($fqcn, $shortClassName, $testType);
+            $testFileExisted = file_exists($testTargetPath->filePath);
+            if ($testFileExisted) {
+                if (null === $methodOption && !$this->confirmMerge($testTargetPath->filePath)) {
+                    $this->io->note('Génération annulée pour préserver vos tests existants.');
+
+                    return Command::SUCCESS;
+                }
+                if (!$this->confirmUncommittedChanges($testTargetPath->filePath)) {
+                    return Command::FAILURE;
+                }
+            }
+        } catch (\InvalidArgumentException|\RuntimeException|\ReflectionException $e) {
             $this->io->error($e->getMessage());
 
             return Command::FAILURE;
         }
 
-        $shortClassName = basename(str_replace('\\', '/', $fqcn));
         $model = $input->getOption('model') ?? $this->llmFactory->getDefaultModel();
         $provider = $this->llmFactory->getDefaultProvider();
-
-        /** @var string|null $customSpecPath */
         $customSpecPath = $input->getOption('spec');
 
-        // Information utilisateur avant génération si la spec par défaut n'existe pas encore
-        if (null === $customSpecPath && !$this->specManager->hasSpec($shortClassName)) {
-            $expectedPath = $this->specManager->getSpecFilePath($shortClassName);
-            $this->io->note(
-                sprintf('Aucune spécification trouvée. Génération automatique dans : %s', $expectedPath)
-            );
-        }
-
-        // Chargement ou génération de la spec
+        // Chargement ou génération de la spec métier
         try {
             $specContent = $this->specManager->resolveOrGenerateSpecContent(
                 shortClassName: $shortClassName,
@@ -216,48 +229,20 @@ class GenerateTestCommand extends Command
                 $this->io->info('Une spécification métier a été injectée dans le contexte du LLM.');
             }
         } catch (\InvalidArgumentException $e) {
+            // Chemin --spec introuvable : l'erreur vient de la saisie, on n'appelle pas le LLM
             $this->io->error($e->getMessage());
 
             return Command::FAILURE;
         } catch (\Throwable $e) {
-            $this->io->warning(
-                sprintf('Impossible de générer ou charger la spec : %s. Poursuite sans spec.', $e->getMessage())
-            );
+            $this->io->warning(sprintf('Poursuite sans spec : %s', $e->getMessage()));
             $specContent = null;
         }
 
-        /** @var string|null $methodName */
         $methodName = $input->getOption('method');
 
-        $this->io->title(
-            sprintf('Analyse et génération de test %s pour : %s', $testType->label(), $shortClassName)
-        );
-
-        if ($methodName) {
-            $this->io->text(sprintf('Cible spécifique : la méthode <info>%s()</info>', $methodName));
-        }
+        $this->io->title(sprintf('Analyse (Extraction ciblée + Réflexion) et test %s pour : %s', $testType->label(), $shortClassName));
 
         try {
-            // On transmet $testType au Resolver pour adapter le dossier (Unit / Functional) et le namespace
-            $testTargetPath = $this->pathResolver->resolve($fqcn, $shortClassName, $testType);
-
-            if (!$input->getOption('method') && file_exists($testTargetPath->filePath)) {
-                $this->io->warning(
-                    'Un fichier de test existe déjà pour cette classe : ' . basename($testTargetPath->filePath)
-                );
-
-                $confirm = $this->io->confirm(
-                    'Voulez-vous lancer la fusion automatique par le LLM sur ce fichier existant ?',
-                    false
-                );
-
-                if (!$confirm) {
-                    $this->io->note('Génération annulée pour préserver vos tests existants.');
-
-                    return Command::SUCCESS;
-                }
-            }
-
             if (
                 !is_dir($testTargetPath->targetDirectory)
                 && !mkdir($testTargetPath->targetDirectory, 0777, true)
@@ -267,13 +252,8 @@ class GenerateTestCommand extends Command
             }
 
             $existingTestCode = null;
-            $testFileExisted = file_exists($testTargetPath->filePath);
             if ($testFileExisted) {
-                if (Command::FAILURE === $this->checkTestFileIsClean($testTargetPath->filePath)) {
-                    return Command::FAILURE;
-                }
-
-                $this->io->note('Un fichier de test existant a été détecté. Il va être transmis au LLM pour fusion.');
+                $this->io->note('Un fichier de test existant a été détecté pour fusion.');
                 $existingTestCode = file_get_contents($testTargetPath->filePath);
                 $existingTestCode = $this->testGenerator->replaceDynamicHeadersInExistingTestCode(
                     existingTestCode: $existingTestCode,
@@ -282,9 +262,11 @@ class GenerateTestCommand extends Command
                 );
             }
 
+            $strict = (bool) $input->getOption('strict');
+
             $this->io->comment(sprintf('Envoi du code au LLM (%s)...', $model));
 
-            $testCode = $this->testGenerator->generateForClass(
+            $result = $this->testGenerator->generate(
                 classCode: $classCode,
                 filePath: $filePath,
                 fqcn: $fqcn,
@@ -294,168 +276,103 @@ class GenerateTestCommand extends Command
                 existingTestCode: $existingTestCode,
                 specContent: $specContent,
                 type: $testType->value,
-                provider: $provider
+                provider: $provider,
+                allowPartial: !$strict,
+                onProgress: fn (string $message) => $this->io->writeln('  ' . $message),
             );
+            $testCode = $result->code;
 
-            $testCode = $this->testGenerator->replaceDynamicHeadersInTestCode(
-                testCode: $testCode,
+            // $testCode est encore au format App\Tests\Dynamic : c'est celui que le runner sait exécuter
+            $final = $this->finalizer->finalize($testCode, $shortClassName);
+            if (null !== $final['reason']) {
+                $this->io->warning($final['reason']);
+            }
+
+            // On remplace les namespaces pour pointer vers le dossier de tests
+            $cleanTestCode = $this->testGenerator->replaceDynamicHeadersInTestCode(
+                testCode: $final['code'],
                 targetNamespace: $testTargetPath->targetNamespace,
                 className: $shortClassName,
             );
 
-            // Application du post-processeur de FQCN (remplacement des FQCN par 'use')
-            $cleanTestCode = $this->refactorFqcnToUseStatements($testCode);
-
+            // On enregistre le code validé
             file_put_contents($testTargetPath->filePath, $cleanTestCode);
 
-            $this->displayFinalMessage($testFileExisted, $testTargetPath, $testType);
+            $relativePath = str_replace($this->normalizedProjectDir . '/', '', $testTargetPath->filePath);
+            $this->io->success(sprintf('Test %s généré avec succès dans : %s', $testType->label(), $relativePath));
+            if ($testFileExisted) {
+                $this->io->info([
+                    'Le fichier existant a été mis à jour : inspectez les ajouts avec « git diff ».',
+                    'Pour annuler : git restore ' . $relativePath,
+                ]);
+            }
+            // Affiche le rapport des tests retirés de la livraison
+            $this->reportRemovedTests($result);
 
-            $this->displayExecutionTime($startTime, $startMicrotime);
+            // Affiche les temps d'exécution
+            $this->timeFormater->writeTo($this->io, $startTime, $startMicrotime);
 
             return Command::SUCCESS;
-        } catch (TestCorrectionException $e) {
-            // Échec Métier : Le LLM n'a pas réussi à corriger le test après les tentatives configurées.
-            $this->io->error('Échec de la génération automatique :');
-            $this->io->writeln($e->getMessage());
-            $this->displayExecutionTime($startTime, $startMicrotime);
-
-            return Command::FAILURE;
         } catch (PhpStanNotFoundException $e) {
-            // Prise en charge explicite du prérequis PHPStan
             $this->io->error($e->getMessage());
-            $this->io->note('Pour activer la validation statique lors de la génération, exécutez :');
-            $this->io->comment('composer require --dev phpstan/phpstan');
-            $this->displayExecutionTime($startTime, $startMicrotime);
+            $this->io->note('Pour activer la validation statique, exécutez : composer require --dev phpstan/phpstan');
+            $this->timeFormater->writeTo($this->io, $startTime, $startMicrotime);
 
             return Command::FAILURE;
         } catch (\JsonException $e) {
-            // Échec Technique : La sortie de PHPStan ou du client LLM n'est pas du JSON valide
             $this->io->error('Erreur d\'analyse de la réponse JSON (PHPStan ou LLM) : ' . $e->getMessage());
-            $this->io->note('Vérifiez que PHPStan fonctionne correctement en exécutant manuellement la commande sur le projet.');
-            $this->displayExecutionTime($startTime, $startMicrotime);
+            $this->io->note('Vérifiez que PHPStan fonctionne en l\'exécutant manuellement sur le projet.');
+            $this->timeFormater->writeTo($this->io, $startTime, $startMicrotime);
 
             return Command::FAILURE;
-        } catch (\Exception $e) {
-            // Toutes les autres exceptions inattendues
-            $this->io->error('Une erreur inattendue est survenue : ' . $e->getMessage());
-            $this->displayExecutionTime($startTime, $startMicrotime);
+        } catch (\Throwable $e) {
+            $this->io->error('Erreur lors de la génération : ' . $e->getMessage());
+            if ($this->io->isVerbose()) {
+                $this->io->text(sprintf('%s levée dans %s:%d', $e::class, $e->getFile(), $e->getLine()));
+                $this->io->text($e->getTraceAsString());
+            }
+            $this->timeFormater->writeTo($this->io, $startTime, $startMicrotime);
 
             return Command::FAILURE;
         }
     }
 
-    private function checkTestFileIsClean(string $path): int
+    private function confirmMerge(string $testFile): bool
     {
-        $checkClean = new Process(['git', 'status', '--porcelain', $path], $this->projectDir);
-        $checkClean->run();
-        $isDirty = !empty(trim($checkClean->getOutput()));
+        $this->io->warning('Un fichier de test existe déjà pour cette classe : ' . basename($testFile));
 
-        if ($isDirty) {
-            $this->io->warning('Le fichier de test existant a des modifications non versionnées dans Git.');
-            if (!$this->io->confirm('Voulez-vous continuer et écraser ces modifications temporairement ?', false)) {
-                return Command::FAILURE;
-            }
-        }
-
-        return Command::SUCCESS;
+        return $this->io->confirm('Voulez-vous lancer la fusion automatique par le LLM sur ce fichier existant ?', false);
     }
 
     /**
-     * Affiche le message final.
-     *
-     * Si un fichier de test a été mis à jour par le LLM, on affiche une procédure de restauration.
-     * Sinon, on indique simplement le chemin versv le fichier généré.
+     * Vrai si le fichier n'a aucune modification hors de Git, ou si l'utilisateur accepte de l'écraser.
      */
-    private function displayFinalMessage(bool $testFileExisted, TestTargetPath $testTargetPath, TestType $testType): void
+    private function confirmUncommittedChanges(string $testFile): bool
     {
-        $relativeLogPath = str_replace($this->normalizedProjectDir . '/', '', $testTargetPath->filePath);
+        $status = new Process(['git', 'status', '--porcelain', $testFile], $this->projectDir);
+        $status->run();
+        if ('' === trim($status->getOutput())) {
+            return true;
+        }
+        $this->io->warning('Le fichier de test existant a des modifications non versionnées dans Git.');
 
-        if ($testFileExisted) {
-            $this->io->success('Le fichier de test existant a été mis à jour et fusionné par le LLM !');
-            $this->io->success('Fichier généré dans : ' . $relativeLogPath);
-            $this->io->section('Sécurité & Revue de code');
-            $this->io->info(
-                [
-                    'Le code existant a été préservé et enrichi.',
-                    "Utilisez votre IDE ou la commande 'git diff' pour inspecter les ajouts de l'IA.",
-                    "Si le résultat ne vous convient pas, vous pouvez l'annuler à tout moment avec : ",
-                    'git restore ' . $relativeLogPath,
-                ]
-            );
+        return $this->io->confirm('Voulez-vous continuer et écraser ces modifications ?', false);
+    }
 
+    /**
+     * Livraison partielle : signale les tests retirés du fichier livré (le code de sortie reste 0).
+     */
+    private function reportRemovedTests(GenerationResult $result): void
+    {
+        if ([] === $result->removed) {
             return;
         }
-        $this->io->success(
-            sprintf(
-                'Le fichier de test %s a été généré avec succès dans : %s',
-                $testType->label(),
-                $relativeLogPath
-            )
-        );
-    }
 
-    /**
-     * @throws \Exception
-     */
-    private function displayExecutionTime(\DateTimeImmutable $startTime, float $startMicrotime): void
-    {
-        // Chaque valeur de la liste est un tableau contenant une paire clé-valeur affichée sous forme de table dans le terminal.
-        [$formatedStartTime, $formatedEndTime, $formattedDuration] = $this->timeFormater->displayExecutionTime($startTime, $startMicrotime);
+        $names = array_map(static fn (array $item): string => $item['test'], $result->removed);
 
-        $this->io->newLine();
-        $this->io->definitionList(
-            $formatedStartTime,
-            $formatedEndTime,
-            $formattedDuration,
-        );
-    }
-
-    /**
-     * Post-processeur automatique : convertit les FQCN inline (App\, Doctrine\, PHPUnit\)
-     * en instructions 'use' propres en début de fichier et raccourcit les types.
-     */
-    private function refactorFqcnToUseStatements(string $phpCode): string
-    {
-        // 1. Capture tous les FQCN cibles (App\, Doctrine\, PHPUnit\MockObject)
-        preg_match_all('/\\\\(App|Doctrine|PHPUnit\\\\Framework\\\\MockObject)\\\\[a-zA-Z0-9_\\\\]+/', $phpCode, $matches);
-        $fqcns = array_unique($matches[0]);
-
-        if (empty($fqcns)) {
-            return $phpCode;
-        }
-
-        $useStatements = [];
-        $replacements = [];
-
-        foreach ($fqcns as $fqcn) {
-            $parts = explode('\\', ltrim($fqcn, '\\'));
-            $shortName = end($parts);
-
-            // Génère l'instruction use (ex : use App\Entity\MaClasse;)
-            $useStatements[] = "use " . ltrim($fqcn, '\\') . ";";
-
-            // Prépare le dictionnaire de remplacement (FQCN -> Nom court)
-            $replacements[$fqcn] = $shortName;
-        }
-
-        // Supprime les doublons d'imports et trie par ordre alphabétique
-        $useStatements = array_unique($useStatements);
-        sort($useStatements);
-        $useBlock = implode("\n", $useStatements);
-
-        // Trie les remplacements du plus long au plus court pour éviter les conflits de sous-chaînes
-        uksort($replacements, fn($a, $b) => strlen($b) - strlen($a));
-
-        // Remplace les FQCN dans le corps du code par leur nom court
-        foreach ($replacements as $fqcn => $shortName) {
-            $phpCode = str_replace($fqcn, $shortName, $phpCode);
-        }
-
-        // Insère le bloc de 'use' juste après la déclaration du namespace
-        if (preg_match('/namespace\s+[^;]+;\s*/', $phpCode, $nsMatches)) {
-            $phpCode = str_replace($nsMatches[0], $nsMatches[0] . "\n" . $useBlock . "\n", $phpCode);
-        }
-
-        return $phpCode;
+        $this->io->warning([
+            sprintf('%d test(s) retiré(s) du fichier livré, car irréparable(s) : %s', count($names), implode(', ', $names)),
+            sprintf('Rapport de revue : %s', $result->reviewPath ?? 'non écrit'),
+        ]);
     }
 }

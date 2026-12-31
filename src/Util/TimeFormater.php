@@ -4,8 +4,23 @@ declare(strict_types=1);
 
 namespace Mika\TestGeneratorBundle\Util;
 
+use Symfony\Component\Console\Style\SymfonyStyle;
+
 final class TimeFormater
 {
+    /**
+     * Affiche l'heure de début et la durée à la fin d'une commande.
+     *
+     * @throws \Exception
+     */
+    public function writeTo(SymfonyStyle $io, \DateTimeImmutable $startTime, float $startMicrotime): void
+    {
+        [$start,, $duration] = $this->displayExecutionTime($startTime, $startMicrotime);
+
+        $io->newLine();
+        $io->definitionList($start, $duration);
+    }
+
     /**
      * @return list<array<string, string>>
      * @throws \Exception

@@ -4,12 +4,10 @@ declare(strict_types=1);
 
 namespace Mika\TestGeneratorBundle\Interceptor\Support;
 
+use Mika\TestGeneratorBundle\Reflection\ResolvedAst;
 use Mika\TestGeneratorBundle\Resolver\CoveredClassReader;
-use PhpParser\Error;
 use PhpParser\Node;
 use PhpParser\NodeFinder;
-use PhpParser\NodeTraverser;
-use PhpParser\NodeVisitor\NameResolver;
 use PhpParser\Parser;
 use Symfony\Component\DependencyInjection\Attribute\AsTaggedItem;
 
@@ -41,16 +39,8 @@ final readonly class UnskipPublicTestPreFixer implements TestPreFixerInterface
                 $edits[$hit['statement']->getStartFilePos()] = [$hit['statement']->getEndFilePos(), $call];
             }
         }
-        if ([] === $edits) {
-            return null;
-        }
 
-        krsort($edits);
-        foreach ($edits as $start => [$end, $replacement]) {
-            $testCode = substr_replace($testCode, $replacement, $start, $end - $start + 1);
-        }
-
-        return $testCode;
+        return SourceEdits::replace($testCode, $edits);
     }
 
     /** @param array{test: Node\Stmt\ClassMethod, statement: Node\Stmt\Expression, target: \ReflectionMethod} $hit */
@@ -91,14 +81,8 @@ final readonly class UnskipPublicTestPreFixer implements TestPreFixerInterface
      */
     private function sutProperty(string $code, string $sutClass): ?string
     {
-        try {
-            $stmts = $this->parser->parse($code) ?? [];
-        } catch (Error) {
-            return null;
-        }
-        $traverser = new NodeTraverser();
-        $traverser->addVisitor(new NameResolver());
+        $stmts = ResolvedAst::parse($this->parser, $code);
 
-        return $this->sutPropertyFinder->find($traverser->traverse($stmts), $sutClass);
+        return null === $stmts ? null : $this->sutPropertyFinder->find($stmts, $sutClass);
     }
 }

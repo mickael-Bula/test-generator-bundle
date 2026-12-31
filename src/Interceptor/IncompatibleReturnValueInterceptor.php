@@ -56,6 +56,8 @@ final readonly class IncompatibleReturnValueInterceptor implements ErrorIntercep
 
     /**
      * Seuls les types classe sont traités ici : les scalaires relèvent de LiteralTypePreFixer.
+     *
+     * @return list<array{test: string, method: string, given: string, expected: string, line?: string}>
      */
     private function errors(string $output): array
     {

@@ -67,6 +67,8 @@ final class ScalarLiteralCoercer
 
     /**
      * `?string` et `string|null` donnent `string` ; une vraie union ou un type non scalaire donnent null.
+     *
+     * @return 'string'|'int'|'float'|null
      */
     private static function target(string $expected): ?string
     {

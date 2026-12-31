@@ -18,6 +18,8 @@ final readonly class NullFlowDiagnostic
     ) {}
 
     /**
+     * @param list<string> $neighborhood FQCN issus de la repo-map
+     *
      * @throws \ReflectionException
      */
     public function build(string $phpunitOutput, ?string $testFile, array $neighborhood): ?string

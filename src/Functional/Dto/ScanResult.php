@@ -51,6 +51,6 @@ final readonly class ScanResult
     {
         $path = strtok($this->url, '?');
 
-        return false === $path || '' === $path ? '/' : $path;
+        return false === $path ? '/' : $path;
     }
 }

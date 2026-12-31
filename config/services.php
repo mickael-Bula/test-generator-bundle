@@ -54,9 +54,9 @@ return static function (ContainerConfigurator $container): void {
             '../src/Interceptor/Support/{PhpUnitFailure,TypeErrorInfo,MockCountFinding}.php',
             '../src/Quality/{QualityViolation,QualityAnalysis}.php',
             // Classes qui ne sont pas des services
-            '/src/Functional/{Dto,Enum,Exception,Runtime,Support}',
-            '/src/Functional/Render/RenderOptions.php',
-            '/src/Functional/Choice/LlmStepChooser.php',
+            '../src/Functional/{Dto,Enum,Exception,Runtime,Support}',
+            '../src/Functional/Render/RenderOptions.php',
+            '../src/Functional/Choice/LlmStepChooser.php',
         ]);
 
     // 3. Enregistrement du Registry d'intercepteurs avec l'itérateur tagué

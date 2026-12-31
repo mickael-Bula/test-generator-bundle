@@ -29,6 +29,8 @@ final readonly class GenericTypeErrorInterceptor implements ErrorInterceptorInte
 
     /**
      * `null given` est laissé à NullArgumentTypeErrorInterceptor (diagnostic de flux).
+     *
+     * @return list<array{class: string, method: string, pos: string, arg: string, expected: string, given: string, file?: string, line?: string}> `file` et `line` sont absents si le rapport ne les donne pas
      */
     private function errors(string $output): array
     {
@@ -40,6 +42,9 @@ final readonly class GenericTypeErrorInterceptor implements ErrorInterceptorInte
         ));
     }
 
+    /**
+     * @param array{class: string, method: string, pos: string, arg: string, expected: string, given: string, file?: string, line?: string} $e
+     */
     private function describe(array $e): string
     {
         $expected = trim($e['expected']);

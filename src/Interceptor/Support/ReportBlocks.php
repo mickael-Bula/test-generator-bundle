@@ -19,8 +19,11 @@ final class ReportBlocks
     {
         $output = str_replace(["\r\n", "\r"], "\n", $output);
 
+        /** @var array<string, string> $blocks */
         $blocks = [];
+        /** @var string $header */
         $header = '';
+        /** @var list<string> $chunk */
         $chunk = [];
         $emit = static function () use (&$chunk, &$header, &$blocks): void {
             if ([] === $chunk) {
